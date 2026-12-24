@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Sign in · EFVS Cooperative{% endblock %}
+{% block content %}
+<section class="auth-card">
+  <p class="eyebrow">MEMBER ACCESS</p>
+  <h1>Welcome back</h1>
+  <p class="muted">Sign in to record savings or see your cooperative’s activity.</p>
+  <form method="post" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Username<input name="username" autocomplete="username" required autofocus></label>
+    <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+    <button class="button button-primary" type="submit">Sign in</button>
+  </form>
+</section>
+{% endblock %}

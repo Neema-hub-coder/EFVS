@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Overview · EFVS Cooperative{% endblock %}
+{% block content %}
+<section class="welcome-row">
+  <div>
+    <p class="eyebrow">YOUR COOPERATIVE</p>
+    <h1>Good day, {{ current_member['display_name'] }}</h1>
+    <p class="muted">A clear record of what you save and what you work on together.</p>
+  </div>
+  <a class="button button-primary" href="{{ url_for('savings_page') }}#add-savings">+ Record savings</a>
+</section>
+<section class="stat-grid" aria-label="Cooperative money summary">
+  <article class="stat-card"><span>Approved savings total</span><strong>{{ totals['approved_total']|rwf }}</strong><small>Confirmed contributions only</small></article>
+  <article class="stat-card"><span>Awaiting approval</span><strong>{{ totals['pending_count'] }}</strong><small>Pending savings entries</small></article>
+  <article class="stat-card"><span>Outside funds</span><strong>{{ outside_total|rwf }}</strong><small>Kept separate from member savings</small></article>
+  <article class="stat-card"><span>Approval process</span><strong class="stat-word">Member review</strong><small>Entries are confirmed before totals update</small></article>
+</section>
+<div class="content-grid">
+  <section class="panel">
+    <div class="section-heading"><div><p class="eyebrow">CONTRIBUTIONS</p><h2>Recent savings</h2></div><a href="{{ url_for('savings_page') }}">See all →</a></div>
+    {% if savings %}
+      <div class="table-wrap"><table>
+        <thead><tr><th>Member</th><th>Date</th><th>Amount</th><th>Status</th></tr></thead>
+        <tbody>{% for entry in savings %}<tr><td>{{ entry['member_name'] }}</td><td>{{ entry['paid_on'] }}</td><td>{{ entry['amount']|rwf }}</td><td><span class="badge badge-{{ entry['status']|lower }}">{{ entry['status']|title }}</span></td></tr>{% endfor %}</tbody>
+      </table></div>
+    {% else %}<p class="empty-state">No savings recorded yet. Add the first contribution to get started.</p>{% endif %}
+  </section>
+  <section class="panel">
+    <div class="section-heading"><div><p class="eyebrow">TEAM JOURNAL</p><h2>Recent activities</h2></div><a href="{{ url_for('activities_page') }}">See all →</a></div>
+    {% if activities %}
+      <div class="activity-list">{% for activity in activities %}
+        <article class="activity-item"><time>{{ activity['activity_on'] }}</time><h3>{{ activity['description'] }}</h3><p>{{ activity['participants'] or 'No members listed' }} · added by {{ activity['author_name'] }}</p></article>
+      {% endfor %}</div>
+    {% else %}<p class="empty-state">No activities yet. Record your first meeting, task, or decision.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

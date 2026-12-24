@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Edit activity · EFVS Cooperative{% endblock %}
+{% block content %}
+<section class="panel form-panel">
+  <p class="eyebrow">RECORD MANAGEMENT</p>
+  <h1>Edit activity</h1>
+  <form method="post" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-row">
+      <label class="grow">Activity description<input name="description" maxlength="500" value="{{ activity['description'] }}" required></label>
+      <label>Date<input type="date" name="activity_on" value="{{ activity['activity_on'] }}" required></label>
+    </div>
+    <fieldset class="participants">
+      <legend>Members involved</legend>
+      <div class="check-grid">{% for member in members %}
+        <label class="check-row"><input type="checkbox" name="participants" value="{{ member['id'] }}" {% if member['id'] in selected_members %}checked{% endif %}> {{ member['display_name'] }}</label>
+      {% endfor %}</div>
+    </fieldset>
+    <label>Notes <span class="field-help">Optional</span><textarea name="notes" rows="3" maxlength="1000">{{ activity['notes'] }}</textarea></label>
+    <div class="record-actions">
+      <button class="button button-primary" type="submit">Save changes</button>
+      <a class="button button-muted" href="{{ url_for('activities_page') }}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

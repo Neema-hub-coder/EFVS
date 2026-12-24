@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Set up your cooperative{% endblock %}
+{% block content %}
+<section class="auth-card wide-card">
+  <p class="eyebrow">WELCOME · FIRST-TIME SETUP</p>
+  <h1>Set up your cooperative</h1>
+  <p class="muted">Create accounts for all three members and choose the designated savings approver. Enter Fidelia's name on exactly one account; only Fidelia can edit or archive records. Passwords are stored as secure hashes.</p>
+  <form method="post" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% for member in range(3) %}
+      <fieldset class="member-setup">
+        <legend>Member {{ member + 1 }}</legend>
+        <label>Full name<input name="display_name" maxlength="80" autocomplete="name" required></label>
+        <label>Username<input name="username" minlength="3" maxlength="30" autocomplete="username" required></label>
+        <label>Password <span class="field-help">At least 10 characters</span><input type="password" name="password" minlength="10" autocomplete="new-password" required></label>
+        <label class="radio-row"><input type="radio" name="approver" value="{{ member }}" required> Make this member the designated approver</label>
+      </fieldset>
+    {% endfor %}
+    <button class="button button-primary" type="submit">Create cooperative</button>
+  </form>
+</section>
+{% endblock %}

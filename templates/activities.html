@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Activities · EFVS Cooperative{% endblock %}
+{% block content %}
+<section class="welcome-row compact">
+  <div><p class="eyebrow">COOPERATIVE JOURNAL</p><h1>Working activities</h1><p class="muted">Keep a shared record of meetings, tasks, decisions, and other work.</p></div>
+</section>
+{% if not show_archived %}
+<section class="panel form-panel">
+  <div class="section-heading"><div><p class="eyebrow">NEW JOURNAL ENTRY</p><h2>Record an activity</h2></div></div>
+  <form method="post" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-row">
+      <label class="grow">Activity description<input name="description" maxlength="500" placeholder="e.g. Discussed business ideas and assigned research" required></label>
+      <label>Date<input type="date" name="activity_on" value="{{ today.isoformat() }}" required></label>
+    </div>
+    <fieldset class="participants">
+      <legend>Members involved</legend>
+      <div class="check-grid">{% for member in members %}
+        <label class="check-row"><input type="checkbox" name="participants" value="{{ member['id'] }}"> {{ member['display_name'] }}</label>
+      {% endfor %}</div>
+    </fieldset>
+    <label>Notes <span class="field-help">Optional</span><textarea name="notes" rows="3" maxlength="1000" placeholder="Additional details, outcomes, or next steps"></textarea></label>
+    <button class="button button-primary align-start" type="submit">Save activity</button>
+  </form>
+</section>
+{% endif %}
+<section class="panel">
+  <div class="section-heading">
+    <div><p class="eyebrow">{{ "ARCHIVED RECORDS" if show_archived else "SHARED RECORD" }}</p><h2>{{ "Archived activities" if show_archived else "Activity history" }}</h2></div>
+    <a href="{{ url_for('activities_page', archived=0 if show_archived else 1) }}">{{ "View active" if show_archived else "View archived" }} →</a>
+  </div>
+  {% if activities %}
+    <div class="activity-list">{% for activity in activities %}
+      <article class="activity-card">
+        <div class="activity-card-top"><time>{{ activity['activity_on'] }}</time><span>Recorded by {{ activity['author_name'] }}</span></div>
+        <h3>{{ activity['description'] }}</h3>
+        <p class="participants-line"><strong>Involved:</strong> {{ activity['participants'] or '—' }}</p>
+        {% if activity['notes'] %}<p class="activity-notes">{{ activity['notes'] }}</p>{% endif %}
+        {% if can_manage_records %}
+          <div class="record-actions">
+            {% if not show_archived %}<a class="button button-small" href="{{ url_for('edit_activity', activity_id=activity['id']) }}">Edit</a>{% endif %}
+            <form method="post" action="{{ url_for('restore_activity' if show_archived else 'archive_activity', activity_id=activity['id']) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="button button-small {{ 'button-muted' if not show_archived else '' }}" type="submit">{{ "Restore" if show_archived else "Archive" }}</button>
+            </form>
+          </div>
+        {% endif %}
+      </article>
+    {% endfor %}</div>
+  {% else %}<p class="empty-state">{{ "There are no archived activities." if show_archived else "No activities recorded yet." }}</p>{% endif %}
+</section>
+{% endblock %}

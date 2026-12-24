@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Outside funds · EFVS Cooperative{% endblock %}
+{% block content %}
+<section class="welcome-row compact">
+  <div>
+    <p class="eyebrow">SEPARATE MONEY LEDGER</p>
+    <h1>Outside funds</h1>
+    <p class="muted">Money received from outside the members, tracked separately from savings.</p>
+  </div>
+</section>
+<section class="stat-grid outside-stat">
+  <article class="stat-card"><span>Outside funds total</span><strong>{{ total|rwf }}</strong><small>Not included in member savings</small></article>
+  <article class="stat-card"><span>Funds manager</span><strong class="stat-word">{{ manager['display_name'] }}</strong><small>Designated savings approver</small></article>
+</section>
+{% if not show_archived and current_member['is_approver'] %}
+<section class="panel form-panel">
+  <div class="section-heading"><div><p class="eyebrow">NEW RECEIPT</p><h2>Record outside money</h2></div></div>
+  <form method="post" class="inline-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Amount (RWF)<input type="number" name="amount" min="1" step="1" inputmode="numeric" placeholder="e.g. 100000" required></label>
+    <label>Date received<input type="date" name="received_on" value="{{ today.isoformat() }}" required></label>
+    <label class="grow">Received from<input name="source" maxlength="120" placeholder="Person, organization, or other source" required></label>
+    <label class="grow">Note <span class="field-help">Optional</span><input name="note" maxlength="1000" placeholder="Purpose or reference"></label>
+    <button class="button button-primary" type="submit">Record outside funds</button>
+  </form>
+  <p class="form-hint">The funds manager is the member selected as designated approver during first-time setup. Only this member can add outside-fund entries.</p>
+</section>
+{% endif %}
+<section class="panel">
+  <div class="section-heading">
+    <div><p class="eyebrow">{{ "ARCHIVED RECORDS" if show_archived else "RECEIPT HISTORY" }}</p><h2>{{ "Archived outside funds" if show_archived else "Outside funds history" }}</h2></div>
+    <a href="{{ url_for('outside_funds_page', archived=0 if show_archived else 1) }}">{{ "View active" if show_archived else "View archived" }} →</a>
+  </div>
+  {% if funds %}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Received from</th><th>Date</th><th>Amount</th><th>Note</th><th>Recorded by</th><th>Action</th></tr></thead>
+      <tbody>{% for fund in funds %}
+        <tr>
+          <td>{{ fund['source'] }}</td><td>{{ fund['received_on'] }}</td><td>{{ fund['amount']|rwf }}</td><td>{{ fund['note'] or '—' }}</td><td>{{ fund['manager_name'] }}</td>
+          <td>
+            {% if can_manage_records %}
+              <div class="record-actions">
+                {% if not show_archived %}<a class="button button-small" href="{{ url_for('edit_outside_fund', fund_id=fund['id']) }}">Edit</a>{% endif %}
+                <form method="post" action="{{ url_for('restore_outside_fund' if show_archived else 'archive_outside_fund', fund_id=fund['id']) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button class="button button-small {{ 'button-muted' if not show_archived else '' }}" type="submit">{{ "Restore" if show_archived else "Archive" }}</button>
+                </form>
+              </div>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}</tbody>
+    </table></div>
+  {% else %}<p class="empty-state">{{ "There are no archived outside-fund entries." if show_archived else "No outside funds have been recorded yet." }}</p>{% endif %}
+</section>
+{% endblock %}

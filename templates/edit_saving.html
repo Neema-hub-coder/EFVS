@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Edit payment · EFVS Cooperative{% endblock %}
+{% block content %}
+<section class="auth-card">
+  <p class="eyebrow">RECORD MANAGEMENT</p>
+  <h1>Edit payment</h1>
+  <p class="muted">Editing a payment sends it back to pending approval so the approver can review the updated details.</p>
+  <form method="post" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Amount (RWF)<input type="number" name="amount" min="1" step="1" value="{{ entry['amount'] }}" required></label>
+    <label>Payment date<input type="date" name="paid_on" value="{{ entry['paid_on'] }}" required></label>
+    <label>Note <span class="field-help">Optional</span><input name="note" maxlength="500" value="{{ entry['note'] }}"></label>
+    <button class="button button-primary" type="submit">Save and request approval</button>
+    <a class="button button-muted" href="{{ url_for('savings_page') }}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

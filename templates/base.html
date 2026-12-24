@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#153f35">
+  <title>{% block title %}EFVS Cooperative{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark">E</span><span>EFVS <small>COOPERATIVE</small></span></a>
+    {% if current_member %}
+      <nav class="main-nav" aria-label="Main navigation">
+        <a href="{{ url_for('index') }}">Overview</a>
+        <a href="{{ url_for('savings_page') }}">Savings</a>
+        <a href="{{ url_for('activities_page') }}">Activities</a>
+        <a href="{{ url_for('outside_funds_page') }}">Outside funds</a>
+      </nav>
+      <div class="account">
+        <span>{{ current_member['display_name'] }}{% if current_member['is_approver'] %}<small>APPROVER</small>{% endif %}{% if can_manage_records %}<small>RECORD MANAGER</small>{% endif %}</span>
+        <form action="{{ url_for('logout') }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="link-button" type="submit">Sign out</button>
+        </form>
+      </div>
+    {% endif %}
+  </header>
+  <main class="page">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="notices" aria-live="polite">
+          {% for category, message in messages %}
+            <p class="notice notice-{{ category }}">{{ message }}</p>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="footer">A shared record for your cooperative</footer>
+</body>
+</html>

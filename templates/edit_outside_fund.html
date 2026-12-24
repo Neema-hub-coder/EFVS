@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Edit outside funds · EFVS Cooperative{% endblock %}
+{% block content %}
+<section class="auth-card">
+  <p class="eyebrow">RECORD MANAGEMENT</p>
+  <h1>Edit outside-fund entry</h1>
+  <p class="muted">This amount remains separate from member savings.</p>
+  <form method="post" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Amount (RWF)<input type="number" name="amount" min="1" step="1" value="{{ fund['amount'] }}" required></label>
+    <label>Date received<input type="date" name="received_on" value="{{ fund['received_on'] }}" required></label>
+    <label>Received from<input name="source" maxlength="120" value="{{ fund['source'] }}" required></label>
+    <label>Note <span class="field-help">Optional</span><textarea name="note" rows="3" maxlength="1000">{{ fund['note'] }}</textarea></label>
+    <button class="button button-primary" type="submit">Save changes</button>
+    <a class="button button-muted" href="{{ url_for('outside_funds_page') }}">Cancel</a>
+  </form>
+</section>
+{% endblock %}
