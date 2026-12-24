@@ -238,7 +238,7 @@ def create_app(test_config=None):
             return
         if request.endpoint != "setup" and not setup_complete():
             return redirect(url_for("setup"))
-        if request.endpoint in {"setup", "login", "register"}:
+        if request.endpoint == "setup":
             return
         member_id = session.get("member_id")
         member = (
@@ -250,6 +250,13 @@ def create_app(test_config=None):
             session.clear()
             member = None
         g.member = member
+        if (
+            member is not None
+            and not session.get("welcome_seen")
+            and request.endpoint not in {"welcome", "continue_welcome", "logout"}
+        ):
+            session["welcome_pending"] = True
+            return redirect(url_for("welcome"))
 
     @app.context_processor
     def inject_template_values():
@@ -392,6 +399,7 @@ def create_app(test_config=None):
         outside_total = db.execute(
             "SELECT COALESCE(SUM(amount), 0) FROM outside_funds WHERE deleted_at IS NULL"
         ).fetchone()[0]
+        account_total = totals["approved_total"] + outside_total
         savings = db.execute(
             """
             SELECT s.*, m.display_name AS member_name
@@ -416,6 +424,7 @@ def create_app(test_config=None):
             "dashboard.html",
             totals=totals,
             outside_total=outside_total,
+            account_total=account_total,
             savings=savings,
             activities=activities,
         )
@@ -473,7 +482,7 @@ def create_app(test_config=None):
                 except sqlite3.IntegrityError:
                     flash("Setup could not be saved. Check that the usernames are unique.", "error")
                 else:
-                    flash("Your cooperative is ready. Sign in to continue.", "success")
+                    flash("Your company is ready. Sign in to continue.", "success")
                     return redirect(url_for("login"))
             for error in errors:
                 flash(error, "error")
@@ -499,7 +508,8 @@ def create_app(test_config=None):
                 session.clear()
                 session["member_id"] = member["id"]
                 session["csrf_token"] = secrets.token_urlsafe(32)
-                return redirect(url_for("index"))
+                session["welcome_pending"] = True
+                return redirect(url_for("welcome"))
             flash("Username or password is incorrect.", "error")
         return render_template("login.html")
 
@@ -571,8 +581,30 @@ def create_app(test_config=None):
                     flash("That username is already in use.", "error")
                 else:
                     flash("Registration submitted. Fidelia must approve your account before you can sign in.", "success")
-                    return redirect(url_for("login"))
+                    session["registration_pending_welcome"] = True
+                    return redirect(url_for("welcome"))
         return render_template("register.html", values=values)
+
+    @app.get("/welcome")
+    def welcome():
+        if g.member:
+            if not session.get("welcome_pending"):
+                return redirect(url_for("index"))
+            return render_template("welcome.html", registration_pending=False)
+        if session.get("registration_pending_welcome"):
+            return render_template("welcome.html", registration_pending=True)
+        return redirect(url_for("login"))
+
+    @app.post("/welcome/continue")
+    def continue_welcome():
+        if g.member and session.get("welcome_pending"):
+            session.pop("welcome_pending", None)
+            session["welcome_seen"] = True
+            return redirect(url_for("index"))
+        if session.get("registration_pending_welcome"):
+            session.pop("registration_pending_welcome", None)
+            return redirect(url_for("login"))
+        return redirect(url_for("index") if g.member else url_for("login"))
 
     @app.post("/logout")
     @login_required

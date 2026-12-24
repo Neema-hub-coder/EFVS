@@ -59,12 +59,28 @@ class CooperativeAppTests(unittest.TestCase):
         return {username: member_id for member_id, username in rows}
 
     def _login(self, username, password):
+        with self.client.session_transaction() as browser_session:
+            is_signed_in = "member_id" in browser_session
+        if is_signed_in:
+            self.client.post(
+                "/logout",
+                data={"csrf_token": self._csrf()},
+            )
         token = self._csrf()
-        return self.client.post(
+        response = self.client.post(
             "/login",
             data={"csrf_token": token, "username": username, "password": password},
             follow_redirects=True,
         )
+        if b"Continue to your workspace" in response.data:
+            with self.client.session_transaction() as browser_session:
+                token = browser_session["csrf_token"]
+            response = self.client.post(
+                "/welcome/continue",
+                data={"csrf_token": token},
+                follow_redirects=True,
+            )
+        return response
 
     def _record_savings(self, amount="50000"):
         self._login("elisa", "long-password-three")
@@ -87,7 +103,12 @@ class CooperativeAppTests(unittest.TestCase):
         self.assertEqual(self._login("fidelia", "long-password-one").status_code, 200)
         dashboard = self.client.get("/")
         self.assertIn(b"EFVS", dashboard.data)
+        self.assertIn(b"LIMITED COMPANY", dashboard.data)
+        self.assertIn(b'<img class="brand-mark"', dashboard.data)
+        self.assertNotIn(b'<span class="brand-mark">E</span>', dashboard.data)
         self.assertIn(b"Approved savings total", dashboard.data)
+        self.assertIn(b"Total funds on account", dashboard.data)
+        self.client.post("/logout", data={"csrf_token": self._csrf()})
         self.assertIn(b'href="/register"', self.client.get("/login").data)
         self.assertNotIn(b"APPROVER", dashboard.data)
         self.assertNotIn(b"RECORD MANAGER", dashboard.data)
@@ -101,6 +122,43 @@ class CooperativeAppTests(unittest.TestCase):
         ]
         self.assertEqual(nav_order, sorted(nav_order))
         self.assertIn(b'data-history-back', dashboard.data)
+
+    def test_login_requires_continue_from_welcome_before_workspace_access(self):
+        response = self.client.post(
+            "/login",
+            data={
+                "csrf_token": self._csrf(),
+                "username": "fidelia",
+                "password": "long-password-one",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "/welcome")
+
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "/welcome")
+        welcome = self.client.get("/welcome")
+        self.assertIn(b"Welcome, UFITINEMA Fidelia!", welcome.data)
+        self.assertIn(b"Continue to your workspace", welcome.data)
+        self.assertIn(b"welcome-team.svg", welcome.data)
+        self.assertNotIn(b'href="/members">Members', welcome.data)
+
+        with self.client.session_transaction() as browser_session:
+            token = browser_session["csrf_token"]
+        response = self.client.post(
+            "/welcome/continue",
+            data={"csrf_token": token},
+            follow_redirects=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Total funds on account", response.data)
+
+        with self.client.session_transaction() as browser_session:
+            browser_session.pop("welcome_seen", None)
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "/welcome")
 
     def test_debt_ledger_records_both_directions_and_repayments(self):
         self._login("elisa", "long-password-three")
@@ -267,6 +325,18 @@ class CooperativeAppTests(unittest.TestCase):
             follow_redirects=True,
         )
         self.assertIn(b"Registration submitted. Fidelia must approve your account", response.data)
+        self.assertIn(b"Your account is waiting for Fidelia", response.data)
+        self.assertIn(b"Continue to sign in", response.data)
+        self.assertNotIn(b'href="/members">Members', response.data)
+        with self.client.session_transaction() as browser_session:
+            token = browser_session["csrf_token"]
+        response = self.client.post(
+            "/welcome/continue",
+            data={"csrf_token": token},
+            follow_redirects=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Sign in", response.data)
 
         with self.app.app_context():
             from flask import current_app
@@ -936,6 +1006,34 @@ class CooperativeAppTests(unittest.TestCase):
             data={"csrf_token": self._csrf()},
         )
         self.assertIn(b"100,000 RWF", self.client.get("/outside-funds").data)
+
+    def test_dashboard_total_adds_approved_savings_and_outside_funds(self):
+        self._record_savings("35000")
+
+        self._login("vainqueur", "long-password-two")
+        self.client.post(
+            "/savings/1/decision",
+            data={
+                "csrf_token": self._csrf(),
+                "decision": "APPROVED",
+                "decision_note": "",
+            },
+        )
+        self.client.post(
+            "/outside-funds",
+            data={
+                "csrf_token": self._csrf(),
+                "amount": "12000",
+                "received_on": "2026-12-04",
+                "source": "Community supporter",
+                "note": "",
+            },
+        )
+
+        dashboard = self.client.get("/")
+        self.assertIn(b"35,000 RWF", dashboard.data)
+        self.assertIn(b"12,000 RWF", dashboard.data)
+        self.assertIn(b"47,000 RWF", dashboard.data)
 
     def test_only_fidelia_can_edit_outside_funds(self):
         self._login("vainqueur", "long-password-two")

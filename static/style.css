@@ -23,7 +23,7 @@ a:hover { color: var(--green-dark); }
 .brand { display: flex; align-items: center; gap: 11px; color: var(--green-dark); font-family: "Segoe UI", Arial, sans-serif; font-size: 17px; font-weight: 800; white-space: nowrap; }
 .sidebar .brand { margin: 0 8px 36px; }
 .brand small { display: block; margin-top: 1px; color: #819087; font: 600 9px "Segoe UI", Arial, sans-serif; letter-spacing: 1.7px; }
-.brand-mark { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 12px; color: #fff; background: var(--green); font: 800 17px "Segoe UI", Arial, sans-serif; }
+.brand-mark { width: 36px; height: 36px; display: block; flex: 0 0 36px; }
 .main-nav { display: flex; flex-direction: column; gap: 5px; }
 .main-nav a { min-height: 43px; display: flex; align-items: center; padding: 0 12px; border-radius: 8px; color: #66746d; font-size: 13px; font-weight: 600; }
 .main-nav a:hover { color: var(--green); background: var(--mint); }
@@ -40,6 +40,20 @@ a:hover { color: var(--green-dark); }
 .page { width: min(1120px, calc(100% - 40px)); min-height: calc(100vh - 128px); margin: 0 auto; padding: 42px 0 64px; }
 .app-layout:not(.public-layout) .page { min-height: 0; flex: 1; padding-top: 22px; }
 .footer { padding: 20px; color: #929e97; text-align: center; font-size: 11px; }
+.welcome-hero { width: min(1080px, 100%); min-height: 520px; display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; margin: 10px auto 28px; border-radius: 24px; background: var(--green-dark); box-shadow: 0 22px 65px #153f3520; }
+.welcome-copy { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: clamp(28px, 5vw, 58px); color: #fff; }
+.welcome-brand { display: flex; align-items: center; gap: 13px; margin-bottom: 48px; color: #fff; font-size: 21px; font-weight: 800; }
+.welcome-brand img { width: 54px; height: 54px; padding: 3px; border-radius: 16px; background: #fff; }
+.welcome-brand small { display: block; margin-top: 3px; color: #c8dfd1; font-size: 9px; letter-spacing: 1.7px; }
+.welcome-copy .eyebrow { color: #e8c879; }
+.welcome-copy h1 { max-width: 470px; margin-bottom: 16px; color: #fff; font-size: clamp(32px, 4vw, 46px); letter-spacing: -1.5px; line-height: 1.08; }
+.welcome-message { max-width: 470px; margin-bottom: 28px; color: #d7e5dd; font-size: 15px; line-height: 1.8; }
+.welcome-continue { width: 100%; }
+.welcome-continue .button-primary { min-height: 50px; gap: 12px; border-color: #f0cc79; background: #f0cc79; color: #20342e; font-size: 13px; }
+.welcome-continue .button-primary:hover { background: #f7d995; color: #20342e; }
+.welcome-artwork { min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 30px; background: #f4f7f1; }
+.welcome-artwork img { width: 100%; max-width: 560px; height: auto; border-radius: 20px; }
+.welcome-artwork p { margin: 18px 0 0; color: var(--green); font-size: 12px; font-weight: 700; letter-spacing: .4px; }
 h1, h2, h3, p { margin-top: 0; }
 h1, h2, h3 { font-family: "Segoe UI", Arial, sans-serif; }
 h1 { margin-bottom: 9px; font-size: clamp(26px, 4vw, 34px); letter-spacing: -1.1px; }
@@ -180,6 +194,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--green); }
   .account > span { overflow-wrap: normal; }
   .app-layout:not(.public-layout) .app-main { min-height: calc(100vh - 300px); }
   .page-toolbar { width: calc(100% - 40px); padding-top: 16px; }
+  .welcome-hero { grid-template-columns: 1fr; margin-top: 0; border-radius: 18px; }
+  .welcome-copy { padding: 30px 24px; }
+  .welcome-brand { margin-bottom: 34px; }
+  .welcome-artwork { padding: 20px; }
   .page { padding-top: 28px; }
   .app-layout:not(.public-layout) .page { padding-top: 18px; }
   .content-grid { grid-template-columns: 1fr; gap: 0; }
@@ -200,6 +218,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--green); }
 @media (max-width: 460px) {
   .page { width: calc(100% - 28px); }
   .page-toolbar { width: calc(100% - 28px); }
+  .welcome-copy { padding: 26px 20px; }
+  .welcome-brand { margin-bottom: 28px; }
   .account > span { display: none; }
   .auth-card { padding: 23px 18px; }
   .member-setup { grid-template-columns: 1fr; }

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ "Add member" if is_new else "Edit member" }} · EFVS Cooperative{% endblock %}
+{% block title %}{{ "Add member" if is_new else "Edit member" }} · EFVS Limited Company{% endblock %}
 {% block content %}
 {% set profile_position = member['position'] if member else 'Member' %}
 {% if profile_position in ['Savings approver', 'Records manager'] %}{% set profile_position = 'Member' %}{% endif %}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Welcome · EFVS Limited Company{% endblock %}
+{% block content %}
+<section class="welcome-hero">
+  <div class="welcome-copy">
+    <div class="welcome-brand">
+      <img src="{{ url_for('static', filename='efvs-logo.svg') }}" alt="">
+      <span>EFVS <small>LIMITED COMPANY</small></span>
+    </div>
+    {% if registration_pending %}
+      <p class="eyebrow">REGISTRATION RECEIVED</p>
+      <h1>Thank you for joining us.</h1>
+      <p class="welcome-message">Welcome to the EFVS Limited Company online platform. Your account is waiting for Fidelia’s approval, and you’ll be able to sign in once it’s approved.</p>
+    {% else %}
+      <p class="eyebrow">A SHARED FUTURE STARTS HERE</p>
+      <h1>Welcome, {{ current_member['display_name'] }}!</h1>
+      <p class="welcome-message">Welcome to the EFVS Limited Company online platform. Every contribution, idea, and effort brings us closer to our shared business goals.</p>
+    {% endif %}
+    <form class="welcome-continue" method="post" action="{{ url_for('continue_welcome') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="button button-primary" type="submit">
+        {{ "Continue to sign in" if registration_pending else "Continue to your workspace" }}
+        {% if not registration_pending %}<span aria-hidden="true">→</span>{% endif %}
+      </button>
+    </form>
+  </div>
+  <div class="welcome-artwork">
+    <img src="{{ url_for('static', filename='welcome-team.svg') }}" alt="Three team members planning together around a table, with a growing chart." >
+    <p>Saving together. Growing together.</p>
+  </div>
+</section>
+{% endblock %}

@@ -1,19 +1,19 @@
 {% extends "base.html" %}
-{% block title %}Overview · EFVS Cooperative{% endblock %}
+{% block title %}Overview · EFVS Limited Company{% endblock %}
 {% block content %}
 <section class="welcome-row">
   <div>
-    <p class="eyebrow">YOUR COOPERATIVE</p>
+    <p class="eyebrow">YOUR COMPANY</p>
     <h1>Good day, {{ current_member['display_name'] }}</h1>
     <p class="muted">A clear record of what you save and what you work on together.</p>
   </div>
   <a class="button button-primary" href="{{ url_for('savings_page') }}#add-savings">+ Record savings</a>
 </section>
-<section class="stat-grid" aria-label="Cooperative money summary">
+<section class="stat-grid" aria-label="Company money summary">
   <article class="stat-card"><span>Approved savings total</span><strong>{{ totals['approved_total']|rwf }}</strong><small>Confirmed contributions only</small></article>
   <article class="stat-card"><span>Awaiting approval</span><strong>{{ totals['pending_count'] }}</strong><small>Pending savings entries</small></article>
   <article class="stat-card"><span>Outside funds</span><strong>{{ outside_total|rwf }}</strong><small>Kept separate from member savings</small></article>
-  <article class="stat-card"><span>Approval process</span><strong class="stat-word">Member review</strong><small>Entries are confirmed before totals update</small></article>
+  <article class="stat-card"><span>Total funds on account</span><strong>{{ account_total|rwf }}</strong><small>Approved savings plus outside funds</small></article>
 </section>
 <div class="content-grid">
   <section class="panel">

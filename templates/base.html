@@ -4,14 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#153f35">
-  <title>{% block title %}EFVS Cooperative{% endblock %}</title>
+  <title>{% block title %}EFVS Limited Company{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-  <div class="app-layout {{ 'public-layout' if not current_member else '' }}">
-    <header class="{{ 'topbar' if not current_member else 'sidebar' }}">
-      <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark">E</span><span>EFVS <small>COOPERATIVE</small></span></a>
-      {% if current_member %}
+  {% set welcome_page = request.endpoint == 'welcome' %}
+  <div class="app-layout {{ 'public-layout' if not current_member or welcome_page else '' }}">
+    <header class="{{ 'topbar' if not current_member or welcome_page else 'sidebar' }}">
+      <a class="brand" href="{{ url_for('index') }}">
+        <img class="brand-mark" src="{{ url_for('static', filename='efvs-logo.svg') }}" alt="">
+        <span>EFVS <small>LIMITED COMPANY</small></span>
+      </a>
+      {% if current_member and not welcome_page %}
         <nav class="main-nav" aria-label="Main navigation">
           <a href="{{ url_for('members_page') }}">Members</a>
           <a href="{{ url_for('index') }}">Overview</a>
@@ -30,7 +34,7 @@
       {% endif %}
     </header>
     <div class="app-main">
-      {% if current_member %}
+      {% if current_member and not welcome_page %}
         <div class="page-toolbar">
           <button class="back-button" type="button" data-history-back data-fallback="{{ url_for('index') }}">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
@@ -52,7 +56,7 @@
         {% endwith %}
         {% block content %}{% endblock %}
       </main>
-      <footer class="footer">A shared record for your cooperative</footer>
+      <footer class="footer">A shared record for your company</footer>
     </div>
   </div>
   <script>

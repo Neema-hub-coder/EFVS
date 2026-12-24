@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Set up your cooperative{% endblock %}
+{% block title %}Set up EFVS Limited Company{% endblock %}
 {% block content %}
 <section class="auth-card wide-card">
   <p class="eyebrow">WELCOME · FIRST-TIME SETUP</p>
-  <h1>Set up your cooperative</h1>
+  <h1>Set up EFVS Limited Company</h1>
   <p class="muted">Create accounts for all three members and choose the designated savings approver. Enter Fidelia's name on exactly one account; only Fidelia can edit or archive records. Passwords are stored as secure hashes.</p>
   <form method="post" class="stack-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -16,7 +16,7 @@
         <label class="radio-row"><input type="radio" name="approver" value="{{ member }}" required> Make this member the designated approver</label>
       </fieldset>
     {% endfor %}
-    <button class="button button-primary" type="submit">Create cooperative</button>
+    <button class="button button-primary" type="submit">Create company</button>
   </form>
 </section>
 {% endblock %}
