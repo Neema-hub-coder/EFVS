@@ -8,36 +8,79 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark">E</span><span>EFVS <small>COOPERATIVE</small></span></a>
-    {% if current_member %}
-      <nav class="main-nav" aria-label="Main navigation">
-        <a href="{{ url_for('index') }}">Overview</a>
-        <a href="{{ url_for('savings_page') }}">Savings</a>
-        <a href="{{ url_for('activities_page') }}">Activities</a>
-        <a href="{{ url_for('outside_funds_page') }}">Outside funds</a>
-      </nav>
-      <div class="account">
-        <span>{{ current_member['display_name'] }}{% if current_member['is_approver'] %}<small>APPROVER</small>{% endif %}{% if can_manage_records %}<small>RECORD MANAGER</small>{% endif %}</span>
-        <form action="{{ url_for('logout') }}" method="post">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button class="link-button" type="submit">Sign out</button>
-        </form>
-      </div>
-    {% endif %}
-  </header>
-  <main class="page">
-    {% with messages = get_flashed_messages(with_categories=true) %}
-      {% if messages %}
-        <div class="notices" aria-live="polite">
-          {% for category, message in messages %}
-            <p class="notice notice-{{ category }}">{{ message }}</p>
-          {% endfor %}
+  <div class="app-layout {{ 'public-layout' if not current_member else '' }}">
+    <header class="{{ 'topbar' if not current_member else 'sidebar' }}">
+      <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark">E</span><span>EFVS <small>COOPERATIVE</small></span></a>
+      {% if current_member %}
+        <nav class="main-nav" aria-label="Main navigation">
+          <a href="{{ url_for('members_page') }}">Members</a>
+          <a href="{{ url_for('index') }}">Overview</a>
+          <a href="{{ url_for('savings_page') }}">Savings</a>
+          <a href="{{ url_for('outside_funds_page') }}">Outside funds</a>
+          <a href="{{ url_for('debts_page') }}">Debts</a>
+          <a href="{{ url_for('activities_page') }}">Activities</a>
+        </nav>
+        <div class="account">
+          <span>{{ current_member['display_name'] }}</span>
+          <form action="{{ url_for('logout') }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="link-button" type="submit">Sign out</button>
+          </form>
         </div>
       {% endif %}
-    {% endwith %}
-    {% block content %}{% endblock %}
-  </main>
-  <footer class="footer">A shared record for your cooperative</footer>
+    </header>
+    <div class="app-main">
+      {% if current_member %}
+        <div class="page-toolbar">
+          <button class="back-button" type="button" data-history-back data-fallback="{{ url_for('index') }}">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+              <path d="M19 12H5m0 0 7 7m-7-7 7-7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Back</span>
+          </button>
+        </div>
+      {% endif %}
+      <main class="page">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            <div class="notices" aria-live="polite">
+              {% for category, message in messages %}
+                <p class="notice notice-{{ category }}">{{ message }}</p>
+              {% endfor %}
+            </div>
+          {% endif %}
+        {% endwith %}
+        {% block content %}{% endblock %}
+      </main>
+      <footer class="footer">A shared record for your cooperative</footer>
+    </div>
+  </div>
+  <script>
+    document.addEventListener("DOMContentLoaded", () => {
+      const backButton = document.querySelector("[data-history-back]");
+      if (backButton) {
+        backButton.addEventListener("click", () => {
+          if (window.history.length > 1 && document.referrer.startsWith(window.location.origin)) {
+            window.history.back();
+          } else {
+            window.location.assign(backButton.dataset.fallback);
+          }
+        });
+      }
+
+      const passwordToggle = document.querySelector("[data-password-toggle]");
+      const passwordInput = document.getElementById("password");
+      if (passwordToggle && passwordInput) {
+        passwordToggle.addEventListener("click", () => {
+          const isVisible = passwordInput.type === "password";
+          passwordInput.type = isVisible ? "text" : "password";
+          passwordToggle.classList.toggle("is-visible", isVisible);
+          const label = isVisible ? "Hide password" : "Show password";
+          passwordToggle.setAttribute("aria-label", label);
+          passwordToggle.setAttribute("title", label);
+        });
+      }
+    });
+  </script>
 </body>
 </html>

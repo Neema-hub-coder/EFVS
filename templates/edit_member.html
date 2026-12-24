@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ "Add member" if is_new else "Edit member" }} · EFVS Cooperative{% endblock %}
+{% block content %}
+{% set profile_position = member['position'] if member else 'Member' %}
+{% if profile_position in ['Savings approver', 'Records manager'] %}{% set profile_position = 'Member' %}{% endif %}
+<section class="auth-card wide-card">
+  <p class="eyebrow">MEMBER DIRECTORY</p>
+  <h1>{{ "Add a member" if is_new else "Edit member profile" }}</h1>
+  <p class="muted">Position is a display label only and does not change account permissions. New accounts start active.</p>
+  <form method="post" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-row">
+      <label class="grow">Full name<input name="display_name" maxlength="80" value="{{ member['display_name'] if member else '' }}" required></label>
+      {% if is_new %}
+        <label class="grow">Username<input name="username" minlength="3" maxlength="30" value="{{ member['username'] if member else '' }}" required></label>
+      {% endif %}
+    </div>
+    <div class="form-row">
+      <label class="grow">Phone number <span class="field-help">Optional</span><input type="tel" name="phone" maxlength="40" value="{{ member['phone'] if member else '' }}"></label>
+      <label class="grow">Email <span class="field-help">Optional</span><input type="email" name="email" maxlength="254" value="{{ member['email'] if member else '' }}"></label>
+    </div>
+    <div class="form-row">
+      <label class="grow">Location <span class="field-help">Optional</span><input name="location" maxlength="160" value="{{ member['location'] if member else '' }}"></label>
+      <label class="grow">Position <span class="field-help">Free text, for example Treasurer</span><input name="position" maxlength="100" value="{{ profile_position }}"></label>
+    </div>
+    <label>Account status
+      <select name="is_active" required>
+        <option value="1" {% if not member or member['is_active'] %}selected{% endif %}>Active</option>
+        <option value="0" {% if member and not member['is_active'] %}selected{% endif %}>Inactive — sign-in disabled</option>
+      </select>
+    </label>
+    {% if is_new or member['is_record_manager'] or member['is_approver'] %}
+      <p class="form-hint">This account has protected access and must remain active. Account permissions cannot be changed from the profile form.</p>
+    {% endif %}
+    {% if is_new %}
+      <label>Password <span class="field-help">At least 10 characters</span>
+        <input type="password" name="password" minlength="10" required autocomplete="new-password">
+      </label>
+    {% endif %}
+    <div class="record-actions">
+      <button class="button button-primary" type="submit">{{ "Add member" if is_new else "Save profile" }}</button>
+      <a class="button button-muted" href="{{ url_for('members_page') }}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

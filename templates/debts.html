@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Debts · EFVS Cooperative{% endblock %}
+{% block content %}
+<section class="welcome-row compact">
+  <div>
+    <p class="eyebrow">LOANS AND REPAYMENTS</p>
+    <h1>Debts</h1>
+    <p class="muted">Track money EFVS lends or borrows, repayment dates, and payments received or made.</p>
+  </div>
+  {% if can_manage_records and not show_archived %}
+    <a class="button button-primary" href="{{ url_for('add_debt') }}">+ Record debt</a>
+  {% endif %}
+</section>
+<section class="stat-grid outside-stat">
+  <article class="stat-card">
+    <span>Owed to EFVS</span>
+    <strong>{{ amounts['owed_to_efvs']|rwf }}</strong>
+    <small>Outstanding on the shown records</small>
+  </article>
+  <article class="stat-card">
+    <span>EFVS owes</span>
+    <strong>{{ amounts['efvs_owes']|rwf }}</strong>
+    <small>Outstanding on the shown records</small>
+  </article>
+</section>
+<section class="panel">
+  <div class="section-heading">
+    <div>
+      <p class="eyebrow">{{ "ARCHIVED RECORDS" if show_archived else "DEBT LEDGER" }}</p>
+      <h2>{{ "Archived debts" if show_archived else "Debt records" }}</h2>
+    </div>
+    <a href="{{ url_for('debts_page', archived=0 if show_archived else 1) }}">{{ "View active" if show_archived else "View archived" }} →</a>
+  </div>
+  {% if debts %}
+    <div class="debt-list">
+      {% for debt in debts %}
+        <article class="debt-card">
+          <div class="section-heading debt-heading">
+            <div>
+              <p class="eyebrow">{{ "EFVS lent money" if debt['direction'] == "LENT" else "EFVS borrowed money" }}</p>
+              <h2>{{ debt['person_name'] }}</h2>
+            </div>
+            {% if debt['balance'] == 0 %}
+              <span class="badge badge-approved">Repaid</span>
+            {% elif debt['repay_by'] < today.isoformat() %}
+              <span class="badge badge-rejected">Overdue</span>
+            {% else %}
+              <span class="badge badge-pending">Outstanding</span>
+            {% endif %}
+          </div>
+          <div class="debt-summary">
+            <div><span>Funds received</span><strong>{{ debt['received_on'] }}</strong></div>
+            <div><span>Original amount</span><strong>{{ debt['amount']|rwf }}</strong></div>
+            <div><span>Repaid</span><strong>{{ debt['repaid_amount']|rwf }}</strong></div>
+            <div><span>Balance</span><strong>{{ debt['balance']|rwf }}</strong></div>
+            <div><span>Repay by</span><strong>{{ debt['repay_by'] }}</strong></div>
+          </div>
+          {% if debt['note'] %}<p class="debt-note">{{ debt['note'] }}</p>{% endif %}
+          <p class="debt-recorder">Recorded by {{ debt['creator_name'] }}</p>
+
+          {% set debt_repayments = repayments_by_debt.get(debt['id'], []) %}
+          {% if debt_repayments %}
+            <details class="repayment-history">
+              <summary>Repayment history ({{ debt_repayments|length }})</summary>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Date</th><th>Amount</th><th>Recorded by</th></tr></thead>
+                  <tbody>
+                    {% for repayment in debt_repayments %}
+                      <tr><td>{{ repayment['paid_on'] }}</td><td>{{ repayment['amount']|rwf }}</td><td>{{ repayment['recorder_name'] }}</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          {% endif %}
+
+          {% if can_manage_records and not show_archived %}
+            {% if debt['balance'] > 0 %}
+              <form class="repayment-form" method="post" action="{{ url_for('record_debt_repayment', debt_id=debt['id']) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <label>Repayment amount (RWF)<input type="number" name="amount" min="1" max="{{ debt['balance'] }}" step="1" inputmode="numeric" required></label>
+                <label>Date paid<input type="date" name="paid_on" min="{{ debt['received_on'] }}" value="{{ today.isoformat() }}" required></label>
+                <button class="button button-small" type="submit">Record repayment</button>
+              </form>
+            {% endif %}
+            <div class="record-actions debt-actions">
+              <a class="button button-small" href="{{ url_for('edit_debt', debt_id=debt['id']) }}">Edit</a>
+              <form method="post" action="{{ url_for('archive_debt', debt_id=debt['id']) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="button button-small button-muted" type="submit">Archive</button>
+              </form>
+            </div>
+          {% elif can_manage_records %}
+            <div class="record-actions debt-actions">
+              <form method="post" action="{{ url_for('restore_debt', debt_id=debt['id']) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="button button-small" type="submit">Restore</button>
+              </form>
+            </div>
+          {% endif %}
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="empty-state">{{ "There are no archived debt records." if show_archived else "No debts have been recorded yet." }}</p>
+  {% endif %}
+</section>
+{% endblock %}

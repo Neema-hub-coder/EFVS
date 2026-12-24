@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Register · EFVS Cooperative{% endblock %}
+{% block content %}
+<section class="auth-card wide-card">
+  <p class="eyebrow">NEW MEMBER</p>
+  <h1>Request an account</h1>
+  <p class="muted">Fidelia must approve your registration before you can sign in to EFVS.</p>
+  <form method="post" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-row">
+      <label class="grow">Full name
+        <input name="display_name" maxlength="80" autocomplete="name" value="{{ values['display_name'] }}" required>
+      </label>
+      <label class="grow">Username
+        <input name="username" minlength="3" maxlength="30" autocomplete="username" value="{{ values['username'] }}" required>
+      </label>
+    </div>
+    <div class="form-row">
+      <label class="grow">Phone number <span class="field-help">Optional</span>
+        <input type="tel" name="phone" maxlength="40" autocomplete="tel" value="{{ values['phone'] }}">
+      </label>
+      <label class="grow">Email <span class="field-help">Optional</span>
+        <input type="email" name="email" maxlength="254" autocomplete="email" value="{{ values['email'] }}">
+      </label>
+    </div>
+    <label>Location <span class="field-help">Optional</span>
+      <input name="location" maxlength="160" autocomplete="address-level2" value="{{ values['location'] }}">
+    </label>
+    <div class="form-row">
+      <label class="grow">Password <span class="field-help">At least 10 characters</span>
+        <input type="password" name="password" minlength="10" autocomplete="new-password" required>
+      </label>
+      <label class="grow">Confirm password
+        <input type="password" name="password_confirmation" minlength="10" autocomplete="new-password" required>
+      </label>
+    </div>
+    <button class="button button-primary" type="submit">Submit registration</button>
+  </form>
+  <p class="registration-link">Already registered? <a href="{{ url_for('login') }}">Sign in</a></p>
+</section>
+{% endblock %}

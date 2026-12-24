@@ -10,7 +10,7 @@
 </section>
 <section class="stat-grid outside-stat">
   <article class="stat-card"><span>Outside funds total</span><strong>{{ total|rwf }}</strong><small>Not included in member savings</small></article>
-  <article class="stat-card"><span>Funds manager</span><strong class="stat-word">{{ manager['display_name'] }}</strong><small>Designated savings approver</small></article>
+  <article class="stat-card"><span>Funds manager</span><strong class="stat-word">{{ manager['display_name'] }}</strong><small>Can record outside funds</small></article>
 </section>
 {% if not show_archived and current_member['is_approver'] %}
 <section class="panel form-panel">

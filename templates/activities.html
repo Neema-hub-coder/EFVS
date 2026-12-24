@@ -4,7 +4,7 @@
 <section class="welcome-row compact">
   <div><p class="eyebrow">COOPERATIVE JOURNAL</p><h1>Working activities</h1><p class="muted">Keep a shared record of meetings, tasks, decisions, and other work.</p></div>
 </section>
-{% if not show_archived %}
+{% if not show_archived and can_manage_records %}
 <section class="panel form-panel">
   <div class="section-heading"><div><p class="eyebrow">NEW JOURNAL ENTRY</p><h2>Record an activity</h2></div></div>
   <form method="post" class="stack-form">

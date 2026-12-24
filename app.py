@@ -28,7 +28,14 @@ CREATE TABLE IF NOT EXISTS members (
     display_name TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     is_approver INTEGER NOT NULL DEFAULT 0 CHECK (is_approver IN (0, 1)),
-    is_record_manager INTEGER NOT NULL DEFAULT 0 CHECK (is_record_manager IN (0, 1))
+    is_record_manager INTEGER NOT NULL DEFAULT 0 CHECK (is_record_manager IN (0, 1)),
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    position TEXT NOT NULL DEFAULT 'Member',
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    registration_status TEXT NOT NULL DEFAULT 'APPROVED'
+        CHECK (registration_status IN ('PENDING', 'APPROVED'))
 );
 
 CREATE TABLE IF NOT EXISTS savings (
@@ -74,9 +81,34 @@ CREATE TABLE IF NOT EXISTS outside_funds (
     deleted_at TEXT,
     deleted_by INTEGER REFERENCES members(id)
 );
+
+CREATE TABLE IF NOT EXISTS debts (
+    id INTEGER PRIMARY KEY,
+    direction TEXT NOT NULL CHECK (direction IN ('LENT', 'BORROWED')),
+    person_name TEXT NOT NULL,
+    received_on TEXT NOT NULL,
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    repay_by TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_by INTEGER NOT NULL REFERENCES members(id),
+    created_at TEXT NOT NULL,
+    deleted_at TEXT,
+    deleted_by INTEGER REFERENCES members(id),
+    CHECK (repay_by >= received_on)
+);
+
+CREATE TABLE IF NOT EXISTS debt_repayments (
+    id INTEGER PRIMARY KEY,
+    debt_id INTEGER NOT NULL REFERENCES debts(id),
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    paid_on TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES members(id),
+    created_at TEXT NOT NULL
+);
 """
 
 USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9_.-]{3,30}$")
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _secret_key(instance_path: Path) -> str:
@@ -139,6 +171,32 @@ def create_app(test_config=None):
                 "UPDATE members SET is_record_manager = 1 WHERE id = ?",
                 (fidelia_members[0],),
             )
+        member_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(members)")
+        }
+        member_additions = {
+            "phone": "TEXT NOT NULL DEFAULT ''",
+            "email": "TEXT NOT NULL DEFAULT ''",
+            "location": "TEXT NOT NULL DEFAULT ''",
+            "position": "TEXT NOT NULL DEFAULT 'Member'",
+            "is_active": "INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))",
+            "registration_status": "TEXT NOT NULL DEFAULT 'APPROVED' "
+                "CHECK (registration_status IN ('PENDING', 'APPROVED'))",
+        }
+        for column, definition in member_additions.items():
+            if column not in member_columns:
+                connection.execute(f"ALTER TABLE members ADD COLUMN {column} {definition}")
+        connection.execute(
+            """
+            UPDATE members
+            SET position = CASE
+                WHEN is_approver = 1 THEN 'Savings approver'
+                WHEN is_record_manager = 1 THEN 'Records manager'
+                ELSE 'Member'
+            END
+            WHERE position = 'Member'
+            """
+        )
         for table in ("savings", "activities"):
             columns = {
                 row["name"] for row in connection.execute(f"PRAGMA table_info({table})")
@@ -180,14 +238,18 @@ def create_app(test_config=None):
             return
         if request.endpoint != "setup" and not setup_complete():
             return redirect(url_for("setup"))
-        if request.endpoint in {"setup", "login"}:
+        if request.endpoint in {"setup", "login", "register"}:
             return
         member_id = session.get("member_id")
-        g.member = (
+        member = (
             get_db().execute("SELECT * FROM members WHERE id = ?", (member_id,)).fetchone()
             if member_id
             else None
         )
+        if member is not None and not member["is_active"]:
+            session.clear()
+            member = None
+        g.member = member
 
     @app.context_processor
     def inject_template_values():
@@ -243,6 +305,71 @@ def create_app(test_config=None):
             return date.fromisoformat(value).isoformat()
         except (TypeError, ValueError):
             return None
+
+    def validate_member_form(password_required):
+        values = {
+            "display_name": request.form.get("display_name", "").strip(),
+            "username": request.form.get("username", "").strip().lower(),
+            "phone": request.form.get("phone", "").strip(),
+            "email": request.form.get("email", "").strip(),
+            "location": request.form.get("location", "").strip(),
+            "position": request.form.get("position", "").strip() or "Member",
+            "is_active": request.form.get("is_active", ""),
+            "password": request.form.get("password", ""),
+        }
+        errors = []
+        if not values["display_name"] or len(values["display_name"]) > 80:
+            errors.append("Enter a name of 80 characters or fewer.")
+        if password_required and not USERNAME_PATTERN.fullmatch(values["username"]):
+            errors.append("Username must use 3–30 letters, numbers, dots, dashes, or underscores.")
+        if len(values["phone"]) > 40:
+            errors.append("Phone number must be 40 characters or fewer.")
+        if values["email"] and (
+            len(values["email"]) > 254 or not EMAIL_PATTERN.fullmatch(values["email"])
+        ):
+            errors.append("Enter a valid email address.")
+        if len(values["location"]) > 160:
+            errors.append("Location must be 160 characters or fewer.")
+        if len(values["position"]) > 100:
+            errors.append("Position must be 100 characters or fewer.")
+        if values["is_active"] not in {"0", "1"}:
+            errors.append("Choose whether the member account is active.")
+        if password_required and len(values["password"]) < 10:
+            errors.append("A new member password must be at least 10 characters.")
+        if not password_required and values["password"] and len(values["password"]) < 10:
+            errors.append("A replacement password must be at least 10 characters.")
+        return values, errors
+
+    def validate_debt_form():
+        amount_text = request.form.get("amount", "").strip()
+        try:
+            amount = int(amount_text)
+        except ValueError:
+            amount = 0
+        values = {
+            "direction": request.form.get("direction", ""),
+            "person_name": request.form.get("person_name", "").strip(),
+            "received_on": parse_date(request.form.get("received_on")),
+            "amount": amount,
+            "repay_by": parse_date(request.form.get("repay_by")),
+            "note": request.form.get("note", "").strip(),
+        }
+        errors = []
+        if values["direction"] not in {"LENT", "BORROWED"}:
+            errors.append("Choose whether EFVS lent or borrowed the money.")
+        if not values["person_name"] or len(values["person_name"]) > 120:
+            errors.append("Enter the person's name (up to 120 characters).")
+        if amount <= 0 or amount > 9_223_372_036_854_775_807:
+            errors.append("Enter a whole RWF amount greater than zero.")
+        if not values["received_on"]:
+            errors.append("Enter a valid date the funds were received.")
+        if not values["repay_by"]:
+            errors.append("Enter a valid repayment due date.")
+        if values["received_on"] and values["repay_by"] and values["repay_by"] < values["received_on"]:
+            errors.append("The repayment date cannot be before the funds-received date.")
+        if len(values["note"]) > 1000:
+            errors.append("Notes must be 1,000 characters or fewer.")
+        return values, errors
 
     @app.template_filter("rwf")
     def format_rwf(value):
@@ -363,12 +490,89 @@ def create_app(test_config=None):
                 "SELECT * FROM members WHERE username = ?", (username,)
             ).fetchone()
             if member and check_password_hash(member["password_hash"], password):
+                if member["registration_status"] == "PENDING":
+                    flash("Your registration is awaiting Fidelia's approval.", "error")
+                    return render_template("login.html")
+                if not member["is_active"]:
+                    flash("This account is inactive. Contact Fidelia for assistance.", "error")
+                    return render_template("login.html")
                 session.clear()
                 session["member_id"] = member["id"]
                 session["csrf_token"] = secrets.token_urlsafe(32)
                 return redirect(url_for("index"))
             flash("Username or password is incorrect.", "error")
         return render_template("login.html")
+
+    @app.route("/register", methods=("GET", "POST"))
+    def register():
+        if g.get("member"):
+            return redirect(url_for("index"))
+        values = {
+            "display_name": "",
+            "username": "",
+            "phone": "",
+            "email": "",
+            "location": "",
+        }
+        if request.method == "POST":
+            values = {
+                "display_name": request.form.get("display_name", "").strip(),
+                "username": request.form.get("username", "").strip().lower(),
+                "phone": request.form.get("phone", "").strip(),
+                "email": request.form.get("email", "").strip(),
+                "location": request.form.get("location", "").strip(),
+            }
+            password = request.form.get("password", "")
+            password_confirmation = request.form.get("password_confirmation", "")
+            errors = []
+            if not values["display_name"] or len(values["display_name"]) > 80:
+                errors.append("Enter your full name (up to 80 characters).")
+            if not USERNAME_PATTERN.fullmatch(values["username"]):
+                errors.append("Username must use 3–30 letters, numbers, dots, dashes, or underscores.")
+            if len(password) < 10:
+                errors.append("Password must be at least 10 characters.")
+            if password != password_confirmation:
+                errors.append("Passwords do not match.")
+            if len(values["phone"]) > 40:
+                errors.append("Phone number must be 40 characters or fewer.")
+            if values["email"] and (
+                len(values["email"]) > 254 or not EMAIL_PATTERN.fullmatch(values["email"])
+            ):
+                errors.append("Enter a valid email address.")
+            if len(values["location"]) > 160:
+                errors.append("Location must be 160 characters or fewer.")
+            if get_db().execute(
+                "SELECT 1 FROM members WHERE username = ?", (values["username"],)
+            ).fetchone():
+                errors.append("That username is already in use.")
+            if errors:
+                for error in errors:
+                    flash(error, "error")
+            else:
+                try:
+                    with get_db() as db:
+                        db.execute(
+                            """
+                            INSERT INTO members
+                                (username, display_name, password_hash, phone, email,
+                                    location, position, is_active, registration_status)
+                            VALUES (?, ?, ?, ?, ?, ?, 'Member', 0, 'PENDING')
+                            """,
+                            (
+                                values["username"],
+                                values["display_name"],
+                                generate_password_hash(password),
+                                values["phone"],
+                                values["email"],
+                                values["location"],
+                            ),
+                        )
+                except sqlite3.IntegrityError:
+                    flash("That username is already in use.", "error")
+                else:
+                    flash("Registration submitted. Fidelia must approve your account before you can sign in.", "success")
+                    return redirect(url_for("login"))
+        return render_template("register.html", values=values)
 
     @app.post("/logout")
     @login_required
@@ -546,6 +750,152 @@ def create_app(test_config=None):
         set_archived_record("savings", saving_id, False, "Savings payment")
         return redirect(url_for("savings_page"))
 
+    @app.get("/members")
+    @login_required
+    def members_page():
+        db = get_db()
+        members = db.execute(
+            """
+            SELECT id, display_name, username, phone, email, location, position,
+                is_active, is_approver, is_record_manager
+            FROM members
+            WHERE registration_status = 'APPROVED'
+            ORDER BY display_name COLLATE NOCASE, id
+            """
+        ).fetchall()
+        pending_members = (
+            db.execute(
+                """
+                SELECT id, display_name, phone, email, location
+                FROM members WHERE registration_status = 'PENDING'
+                ORDER BY display_name COLLATE NOCASE, id
+                """
+            ).fetchall()
+            if g.member["is_record_manager"]
+            else []
+        )
+        return render_template(
+            "members.html", members=members, pending_members=pending_members
+        )
+
+    @app.post("/members/<int:member_id>/approve-registration")
+    @login_required
+    @record_manager_required
+    def approve_registration(member_id):
+        with get_db() as db:
+            result = db.execute(
+                """
+                UPDATE members
+                SET registration_status = 'APPROVED', is_active = 1
+                WHERE id = ? AND registration_status = 'PENDING'
+                """,
+                (member_id,),
+            )
+        if result.rowcount != 1:
+            abort(404)
+        flash("New member registration approved.", "success")
+        return redirect(url_for("members_page"))
+
+    @app.route("/members/add", methods=("GET", "POST"))
+    @login_required
+    @record_manager_required
+    def add_member():
+        if request.method == "POST":
+            values, errors = validate_member_form(password_required=True)
+            if get_db().execute(
+                "SELECT 1 FROM members WHERE username = ?", (values["username"],)
+            ).fetchone():
+                errors.append("That username is already in use.")
+            if errors:
+                for error in errors:
+                    flash(error, "error")
+            else:
+                with get_db() as db:
+                    db.execute(
+                        """
+                        INSERT INTO members
+                            (display_name, username, password_hash, phone, email, location,
+                                position, is_active)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            values["display_name"],
+                            values["username"],
+                            generate_password_hash(values["password"]),
+                            values["phone"],
+                            values["email"],
+                            values["location"],
+                            values["position"],
+                            int(values["is_active"]),
+                        ),
+                    )
+                flash("New member added.", "success")
+                return redirect(url_for("members_page"))
+            return render_template("edit_member.html", member=values, is_new=True)
+        return render_template("edit_member.html", member=None, is_new=True)
+
+    @app.route("/members/<int:member_id>/edit", methods=("GET", "POST"))
+    @login_required
+    @record_manager_required
+    def edit_member(member_id):
+        db = get_db()
+        member = db.execute(
+            """
+            SELECT id, display_name, username, phone, email, location, position,
+                is_active, is_approver, is_record_manager
+            FROM members WHERE id = ?
+            """,
+            (member_id,),
+        ).fetchone()
+        if member is None:
+            abort(404)
+
+        if request.method == "POST":
+            values, errors = validate_member_form(password_required=False)
+            if member["is_approver"] and values["is_active"] == "0":
+                errors.append(
+                    "The savings approver must remain active so payment approvals can continue."
+                )
+            if member["is_record_manager"] and values["is_active"] == "0":
+                errors.append(
+                    "Fidelia's record-manager account must remain active so member records can be managed."
+                )
+            if errors:
+                for error in errors:
+                    flash(error, "error")
+                values.update(
+                    id=member["id"],
+                    is_approver=member["is_approver"],
+                    is_record_manager=member["is_record_manager"],
+                )
+                return render_template("edit_member.html", member=values, is_new=False)
+
+            assignments = """
+                display_name = ?, phone = ?, email = ?, location = ?, position = ?,
+                is_active = ?
+            """
+            params = [
+                values["display_name"],
+                values["phone"],
+                values["email"],
+                values["location"],
+                values["position"],
+                int(values["is_active"]),
+            ]
+            if values["password"]:
+                assignments += ", password_hash = ?"
+                params.append(generate_password_hash(values["password"]))
+            params.append(member_id)
+            with db:
+                db.execute(
+                    f"UPDATE members SET {assignments} WHERE id = ?",
+                    params,
+                )
+            flash("Member profile updated.", "success")
+            return redirect(url_for("members_page"))
+
+        return render_template("edit_member.html", member=member, is_new=False)
+
     @app.route("/activities", methods=("GET", "POST"))
     @login_required
     def activities_page():
@@ -553,6 +903,8 @@ def create_app(test_config=None):
         show_archived = request.args.get("archived") == "1"
         members = db.execute("SELECT id, display_name FROM members ORDER BY id").fetchall()
         if request.method == "POST":
+            if not g.member["is_record_manager"]:
+                abort(403)
             activity_on = parse_date(request.form.get("activity_on"))
             description = request.form.get("description", "").strip()
             notes = request.form.get("notes", "").strip()
@@ -700,6 +1052,227 @@ def create_app(test_config=None):
             abort(404)
         set_archived_record("activities", activity_id, False, "Activity")
         return redirect(url_for("activities_page"))
+
+    @app.get("/debts")
+    @login_required
+    def debts_page():
+        db = get_db()
+        show_archived = request.args.get("archived") == "1"
+        archived_filter = "IS NOT NULL" if show_archived else "IS NULL"
+        debts = db.execute(
+            f"""
+            SELECT d.*, creator.display_name AS creator_name,
+                COALESCE(SUM(r.amount), 0) AS repaid_amount,
+                d.amount - COALESCE(SUM(r.amount), 0) AS balance
+            FROM debts d
+            JOIN members creator ON creator.id = d.created_by
+            LEFT JOIN debt_repayments r ON r.debt_id = d.id
+            WHERE d.deleted_at {archived_filter}
+            GROUP BY d.id
+            ORDER BY d.repay_by, d.id DESC
+            """
+        ).fetchall()
+        repayments = db.execute(
+            f"""
+            SELECT r.*, recorder.display_name AS recorder_name
+            FROM debt_repayments r
+            JOIN debts d ON d.id = r.debt_id
+            JOIN members recorder ON recorder.id = r.created_by
+            WHERE d.deleted_at {archived_filter}
+            ORDER BY r.paid_on DESC, r.id DESC
+            """
+        ).fetchall()
+        repayments_by_debt = {}
+        for repayment in repayments:
+            repayments_by_debt.setdefault(repayment["debt_id"], []).append(repayment)
+        amounts = {
+            "owed_to_efvs": sum(debt["balance"] for debt in debts if debt["direction"] == "LENT"),
+            "efvs_owes": sum(debt["balance"] for debt in debts if debt["direction"] == "BORROWED"),
+        }
+        return render_template(
+            "debts.html",
+            debts=debts,
+            repayments_by_debt=repayments_by_debt,
+            amounts=amounts,
+            show_archived=show_archived,
+            today=date.today(),
+        )
+
+    @app.route("/debts/add", methods=("GET", "POST"))
+    @login_required
+    @record_manager_required
+    def add_debt():
+        if request.method == "POST":
+            values, errors = validate_debt_form()
+            if errors:
+                for error in errors:
+                    flash(error, "error")
+            else:
+                with get_db() as db:
+                    db.execute(
+                        """
+                        INSERT INTO debts
+                            (direction, person_name, received_on, amount, repay_by, note,
+                                created_by, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            values["direction"],
+                            values["person_name"],
+                            values["received_on"],
+                            values["amount"],
+                            values["repay_by"],
+                            values["note"],
+                            g.member["id"],
+                            datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        ),
+                    )
+                flash("Debt recorded.", "success")
+                return redirect(url_for("debts_page"))
+            return render_template(
+                "debt_form.html", values=values, is_new=True, today=date.today()
+            )
+        return render_template(
+            "debt_form.html", values=None, is_new=True, today=date.today()
+        )
+
+    @app.route("/debts/<int:debt_id>/edit", methods=("GET", "POST"))
+    @login_required
+    @record_manager_required
+    def edit_debt(debt_id):
+        db = get_db()
+        debt = db.execute(
+            "SELECT * FROM debts WHERE id = ? AND deleted_at IS NULL", (debt_id,)
+        ).fetchone()
+        if debt is None:
+            abort(404)
+
+        if request.method == "POST":
+            values, errors = validate_debt_form()
+            payment_summary = db.execute(
+                """
+                SELECT COALESCE(SUM(amount), 0) AS repaid_amount, MIN(paid_on) AS first_payment
+                FROM debt_repayments WHERE debt_id = ?
+                """,
+                (debt_id,),
+            ).fetchone()
+            if values["amount"] < payment_summary["repaid_amount"]:
+                errors.append("The amount cannot be less than the repayments already recorded.")
+            if (
+                values["received_on"]
+                and payment_summary["first_payment"]
+                and values["received_on"] > payment_summary["first_payment"]
+            ):
+                errors.append("The received date cannot be after a repayment date already recorded.")
+            if errors:
+                for error in errors:
+                    flash(error, "error")
+                return render_template(
+                    "debt_form.html", values=values, is_new=False, today=date.today()
+                )
+            with db:
+                db.execute(
+                    """
+                    UPDATE debts
+                    SET direction = ?, person_name = ?, received_on = ?, amount = ?,
+                        repay_by = ?, note = ?
+                    WHERE id = ? AND deleted_at IS NULL
+                    """,
+                    (
+                        values["direction"],
+                        values["person_name"],
+                        values["received_on"],
+                        values["amount"],
+                        values["repay_by"],
+                        values["note"],
+                        debt_id,
+                    ),
+                )
+            flash("Debt record updated.", "success")
+            return redirect(url_for("debts_page"))
+
+        return render_template(
+            "debt_form.html", values=dict(debt), is_new=False, today=date.today()
+        )
+
+    @app.post("/debts/<int:debt_id>/repayments")
+    @login_required
+    @record_manager_required
+    def record_debt_repayment(debt_id):
+        db = get_db()
+        debt = db.execute(
+            "SELECT id, received_on FROM debts WHERE id = ? AND deleted_at IS NULL",
+            (debt_id,),
+        ).fetchone()
+        if debt is None:
+            abort(404)
+        amount_text = request.form.get("amount", "").strip()
+        try:
+            amount = int(amount_text)
+        except ValueError:
+            amount = 0
+        paid_on = parse_date(request.form.get("paid_on"))
+        errors = []
+        if amount <= 0 or amount > 9_223_372_036_854_775_807:
+            errors.append("Enter a whole RWF repayment amount greater than zero.")
+        if not paid_on:
+            errors.append("Enter a valid repayment date.")
+        elif paid_on < debt["received_on"]:
+            errors.append("A repayment date cannot be before the funds-received date.")
+        if errors:
+            for error in errors:
+                flash(error, "error")
+            return redirect(url_for("debts_page"))
+
+        with db:
+            balance = db.execute(
+                """
+                SELECT debts.amount - COALESCE(SUM(debt_repayments.amount), 0)
+                FROM debts LEFT JOIN debt_repayments ON debt_repayments.debt_id = debts.id
+                WHERE debts.id = ? AND debts.deleted_at IS NULL
+                GROUP BY debts.id
+                """,
+                (debt_id,),
+            ).fetchone()[0]
+            if amount > balance:
+                flash("The repayment cannot be greater than the outstanding balance.", "error")
+            else:
+                db.execute(
+                    """
+                    INSERT INTO debt_repayments (debt_id, amount, paid_on, created_by, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        debt_id,
+                        amount,
+                        paid_on,
+                        g.member["id"],
+                        datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    ),
+                )
+        if amount <= balance:
+            flash("Repayment recorded.", "success")
+        return redirect(url_for("debts_page"))
+
+    @app.post("/debts/<int:debt_id>/archive")
+    @login_required
+    @record_manager_required
+    def archive_debt(debt_id):
+        exists = get_db().execute("SELECT 1 FROM debts WHERE id = ?", (debt_id,)).fetchone()
+        if exists is None:
+            abort(404)
+        set_archived_record("debts", debt_id, True, "Debt record")
+        return redirect(url_for("debts_page"))
+
+    @app.post("/debts/<int:debt_id>/restore")
+    @login_required
+    @record_manager_required
+    def restore_debt(debt_id):
+        exists = get_db().execute("SELECT 1 FROM debts WHERE id = ?", (debt_id,)).fetchone()
+        if exists is None:
+            abort(404)
+        set_archived_record("debts", debt_id, False, "Debt record")
+        return redirect(url_for("debts_page"))
 
     @app.route("/outside-funds", methods=("GET", "POST"))
     @login_required

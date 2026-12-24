@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Members · EFVS Cooperative{% endblock %}
+{% block content %}
+<section class="welcome-row compact">
+  <div>
+    <p class="eyebrow">COOPERATIVE DIRECTORY</p>
+    <h1>Member profiles</h1>
+    <p class="muted">Names and contact information for the people in EFVS.</p>
+  </div>
+  {% if can_manage_records %}<a class="button button-primary" href="{{ url_for('add_member') }}">+ Add member</a>{% endif %}
+</section>
+{% if can_manage_records and pending_members %}
+<section class="panel">
+  <div class="section-heading">
+    <div><p class="eyebrow">REVIEW REQUIRED</p><h2>Registration requests</h2></div>
+  </div>
+  <div class="member-grid">
+    {% for member in pending_members %}
+      <article class="panel member-card pending-member-card">
+        <div class="member-card-heading">
+          <div class="member-avatar" aria-hidden="true">{{ member['display_name'][0]|upper }}</div>
+          <div class="member-heading-copy"><h2>{{ member['display_name'] }}</h2></div>
+          <span class="badge badge-pending">Pending</span>
+        </div>
+        <dl class="member-details">
+          <div><dt>Phone</dt><dd>{{ member['phone'] or "Not provided" }}</dd></div>
+          <div><dt>Email</dt><dd>{{ member['email'] or "Not provided" }}</dd></div>
+          <div><dt>Location</dt><dd>{{ member['location'] or "Not provided" }}</dd></div>
+        </dl>
+        <form method="post" action="{{ url_for('approve_registration', member_id=member['id']) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="button button-primary" type="submit">Approve registration</button>
+        </form>
+      </article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+<section class="member-grid">
+  {% for member in members %}
+    <article class="panel member-card">
+      <div class="member-card-heading">
+        <div class="member-avatar" aria-hidden="true">{{ member['display_name'][0]|upper }}</div>
+        <div class="member-heading-copy">
+          <h2>{{ member['display_name'] }}</h2>
+        </div>
+        <span class="badge {{ 'badge-approved' if member['is_active'] else 'badge-rejected' }}">{{ "Active" if member['is_active'] else "Inactive" }}</span>
+      </div>
+      {% if member['position'] and member['position'] not in ['Savings approver', 'Records manager'] %}
+        <p class="member-position">{{ member['position'] }}</p>
+      {% endif %}
+      <dl class="member-details">
+        <div><dt>Phone</dt><dd>{% if member['phone'] %}<a href="tel:{{ member['phone'] }}">{{ member['phone'] }}</a>{% else %}<span class="member-empty">Not provided</span>{% endif %}</dd></div>
+        <div><dt>Email</dt><dd>{% if member['email'] %}<a href="mailto:{{ member['email'] }}">{{ member['email'] }}</a>{% else %}<span class="member-empty">Not provided</span>{% endif %}</dd></div>
+        <div><dt>Location</dt><dd>{{ member['location'] or "Not provided" }}</dd></div>
+      </dl>
+      {% if can_manage_records %}
+        <a class="button button-small" href="{{ url_for('edit_member', member_id=member['id']) }}">Edit profile</a>
+      {% endif %}
+    </article>
+  {% endfor %}
+</section>
+{% endblock %}

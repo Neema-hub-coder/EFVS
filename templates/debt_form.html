@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ "Record debt" if is_new else "Edit debt" }} · EFVS Cooperative{% endblock %}
+{% block content %}
+{% set form_values = values or {} %}
+<section class="auth-card wide-card">
+  <p class="eyebrow">DEBT LEDGER</p>
+  <h1>{{ "Record a debt" if is_new else "Edit debt record" }}</h1>
+  <p class="muted">For money EFVS lends, enter the borrower's name. For money EFVS borrows, enter the lender's name.</p>
+  <form method="post" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Debt direction
+      <select name="direction" required>
+        <option value="" {% if not form_values.get('direction') %}selected{% endif %} disabled>Choose direction</option>
+        <option value="LENT" {% if form_values.get('direction') == 'LENT' %}selected{% endif %}>EFVS lent money (person owes EFVS)</option>
+        <option value="BORROWED" {% if form_values.get('direction') == 'BORROWED' %}selected{% endif %}>EFVS borrowed money (EFVS owes person)</option>
+      </select>
+    </label>
+    <label>Borrower or lender name
+      <input name="person_name" maxlength="120" value="{{ form_values.get('person_name', '') }}" required>
+    </label>
+    <div class="form-row">
+      <label class="grow">Date funds received
+        <input type="date" name="received_on" value="{{ form_values.get('received_on') or today.isoformat() }}" required>
+      </label>
+      <label class="grow">Amount (RWF)
+        <input type="number" name="amount" min="1" max="9223372036854775807" step="1" inputmode="numeric" value="{{ form_values.get('amount', '') }}" required>
+      </label>
+    </div>
+    <label>Repayment due date
+      <input type="date" name="repay_by" value="{{ form_values.get('repay_by', '') }}" required>
+    </label>
+    <label>Note <span class="field-help">Optional</span>
+      <textarea name="note" rows="3" maxlength="1000">{{ form_values.get('note', '') }}</textarea>
+    </label>
+    <div class="record-actions">
+      <button class="button button-primary" type="submit">{{ "Save debt" if is_new else "Save changes" }}</button>
+      <a class="button button-muted" href="{{ url_for('debts_page') }}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}
