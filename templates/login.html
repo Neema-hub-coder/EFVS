@@ -2,12 +2,12 @@
 {% block title %}Sign in · EFVS Limited Company{% endblock %}
 {% block content %}
 <section class="auth-card">
-  <p class="eyebrow">MEMBER ACCESS</p>
+  <p class="eyebrow">MEMBER &amp; VISITOR ACCESS</p>
   <h1>Welcome back</h1>
-  <p class="muted">Sign in to record savings or see your company’s activity.</p>
+  <p class="muted">Members sign in with a username. Visitors sign in with their email address.</p>
   <form method="post" class="stack-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Username<input name="username" autocomplete="username" required autofocus></label>
+    <label>Username or visitor email<input name="identity" autocomplete="username" required autofocus></label>
     <label>Password
       <div class="password-field">
         <input id="password" type="password" name="password" autocomplete="current-password" required>
@@ -24,6 +24,6 @@
     </label>
     <button class="button button-primary" type="submit">Sign in</button>
   </form>
-  <p class="registration-link">New member? <a href="{{ url_for('register') }}">Register here</a></p>
+  <p class="registration-link">Want to visit the website? <a href="{{ url_for('register') }}">Register here</a></p>
 </section>
 {% endblock %}

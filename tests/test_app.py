@@ -24,7 +24,7 @@ class CooperativeAppTests(unittest.TestCase):
         self.temporary_directory.cleanup()
 
     def _csrf(self):
-        response = self.client.get("/login")
+        self.client.get("/login")
         with self.client.session_transaction() as browser_session:
             return browser_session["csrf_token"]
 
@@ -60,10 +60,11 @@ class CooperativeAppTests(unittest.TestCase):
 
     def _login(self, username, password):
         with self.client.session_transaction() as browser_session:
-            is_signed_in = "member_id" in browser_session
-        if is_signed_in:
+            is_member = "member_id" in browser_session
+            is_visitor = "visitor_id" in browser_session
+        if is_member or is_visitor:
             self.client.post(
-                "/logout",
+                "/logout" if is_member else "/visitor/logout",
                 data={"csrf_token": self._csrf()},
             )
         token = self._csrf()
@@ -81,6 +82,18 @@ class CooperativeAppTests(unittest.TestCase):
                 follow_redirects=True,
             )
         return response
+
+    def _register_visitor(self, display_name, email, password="visitor-password"):
+        return self.client.post(
+            "/register",
+            data={
+                "csrf_token": self._csrf(),
+                "display_name": display_name,
+                "email": email,
+                "password": password,
+            },
+            follow_redirects=True,
+        )
 
     def _record_savings(self, amount="50000"):
         self._login("elisa", "long-password-three")
@@ -303,116 +316,256 @@ class CooperativeAppTests(unittest.TestCase):
     def test_login_form_has_accessible_password_visibility_control(self):
         response = self.client.get("/login")
         self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Username or visitor email", response.data)
+        self.assertIn(b"Register here", response.data)
+        self.assertNotIn(b"Create a visitor account", response.data)
         self.assertIn(b'id="password" type="password"', response.data)
         self.assertIn(b'data-password-toggle', response.data)
         self.assertIn(b'aria-label="Show password"', response.data)
 
-    def test_new_member_registration_requires_fidelia_approval_before_login(self):
+    def test_visitor_registers_without_email_verification_and_only_sees_public_information(self):
         registration_form = self.client.get("/register")
         self.assertEqual(registration_form.status_code, 200)
-        response = self.client.post(
-            "/register",
-            data={
-                "csrf_token": self._csrf(),
-                "display_name": "Aline Newmember",
-                "username": "aline-new",
-                "phone": "0788123456",
-                "email": "aline@example.test",
-                "location": "Kigali",
-                "password": "aline-password",
-                "password_confirmation": "aline-password",
-            },
-            follow_redirects=True,
+        self.assertIn(b">Register</h1>", registration_form.data)
+        self.assertIn(b"Register here", registration_form.data)
+        self.assertNotIn(b"verification", registration_form.data.lower())
+        self.assertNotIn(b'name="username"', registration_form.data)
+        self.assertNotIn(b'name="phone"', registration_form.data)
+        self.assertNotIn(b'name="password_confirmation"', registration_form.data)
+        response = self._register_visitor(
+            "Aline Visitor", "aline@example.test", "aline-visitor-password"
         )
-        self.assertIn(b"Registration submitted. Fidelia must approve your account", response.data)
-        self.assertIn(b"Your account is waiting for Fidelia", response.data)
-        self.assertIn(b"Continue to sign in", response.data)
-        self.assertNotIn(b'href="/members">Members', response.data)
-        with self.client.session_transaction() as browser_session:
-            token = browser_session["csrf_token"]
-        response = self.client.post(
-            "/welcome/continue",
-            data={"csrf_token": token},
-            follow_redirects=True,
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Sign in", response.data)
+        self.assertIn(b"Registration complete", response.data)
+        self.assertIn(b"Welcome, Aline Visitor", response.data)
+        self.assertNotIn(b"verification", response.data.lower())
 
         with self.app.app_context():
             from flask import current_app
-            import sqlite3
 
             connection = sqlite3.connect(current_app.config["DATABASE"])
             try:
-                pending = connection.execute(
-                    """
-                    SELECT id, is_active, registration_status, is_approver,
-                        is_record_manager
-                    FROM members WHERE username = 'aline-new'
-                    """
+                member_count = connection.execute(
+                    "SELECT COUNT(*) FROM members"
+                ).fetchone()[0]
+                visitor = connection.execute(
+                    "SELECT id, is_verified FROM visitors WHERE email = ?",
+                    ("aline@example.test",),
                 ).fetchone()
             finally:
                 connection.close()
-        member_id, is_active, registration_status, is_approver, is_record_manager = pending
-        self.assertEqual((is_active, registration_status, is_approver, is_record_manager),
-                         (0, "PENDING", 0, 0))
+        _, is_verified = visitor
+        self.assertEqual(member_count, 3)
+        self.assertEqual(is_verified, 1)
+        self.assertIn(b"public information only", response.data)
+        self.assertNotIn(b"Total funds on account", response.data)
+        self.assertNotIn(b"UFITINEMA Fidelia", response.data)
+        self.assertEqual(self.client.get("/").headers["Location"], "/visitor")
+        private_page = self.client.get("/members")
+        self.assertEqual(private_page.status_code, 302)
+        self.assertEqual(private_page.headers["Location"], "/visitor")
 
+        self.client.post("/visitor/logout", data={"csrf_token": self._csrf()})
         response = self.client.post(
             "/login",
             data={
                 "csrf_token": self._csrf(),
-                "username": "aline-new",
-                "password": "aline-password",
+                "identity": "aline@example.test",
+                "password": "aline-visitor-password",
             },
             follow_redirects=True,
         )
-        self.assertIn(b"awaiting Fidelia&#39;s approval", response.data)
+        self.assertIn(b"Welcome, Aline Visitor", response.data)
 
-        self._login("elisa", "long-password-three")
-        member_directory = self.client.get("/members")
-        self.assertNotIn(b"Aline Newmember", member_directory.data)
-        self.assertEqual(
-            self.client.post(
-                f"/members/{member_id}/approve-registration",
-                data={"csrf_token": self._csrf()},
-            ).status_code,
-            403,
-        )
-
-        self._login("fidelia", "long-password-one")
-        manager_directory = self.client.get("/members")
-        self.assertIn(b"Aline Newmember", manager_directory.data)
-        self.assertIn(b"Approve registration", manager_directory.data)
-        response = self.client.post(
-            f"/members/{member_id}/approve-registration",
-            data={"csrf_token": self._csrf()},
-            follow_redirects=True,
-        )
-        self.assertIn(b"New member registration approved", response.data)
-        self.assertIn(b"Aline Newmember", response.data)
-        self._login("aline-new", "aline-password")
-        self.assertIn(b"Aline Newmember", self.client.get("/members").data)
-
-    def test_registration_rejects_mismatched_passwords_and_duplicate_usernames(self):
-        for username, password_confirmation, expected_message in (
-            ("newperson", "different-password", b"Passwords do not match"),
-            ("fidelia", "long-password-one", b"already in use"),
+    def test_registration_rejects_invalid_email_and_short_password(self):
+        for email, password, expected_message in (
+            ("not-an-email", "visitor-password", b"valid email"),
+            ("first..last@example.com", "visitor-password", b"valid email"),
+            ("first@example..com", "visitor-password", b"valid email"),
+            ("first@-example.com", "visitor-password", b"valid email"),
+            ("first@example.c", "visitor-password", b"valid email"),
+            ("new@example.test", "short", b"at least 10 characters"),
         ):
             response = self.client.post(
                 "/register",
                 data={
                     "csrf_token": self._csrf(),
                     "display_name": "New Person",
-                    "username": username,
-                    "phone": "",
-                    "email": "",
-                    "location": "",
-                    "password": "long-password-one",
-                    "password_confirmation": password_confirmation,
+                    "email": email,
+                    "password": password,
                 },
-                follow_redirects=True,
             )
             self.assertIn(expected_message, response.data)
+
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                count = connection.execute(
+                    "SELECT COUNT(*) FROM visitors"
+                ).fetchone()[0]
+            finally:
+                connection.close()
+        self.assertEqual(count, 0)
+
+    def test_registration_form_has_show_password_control_and_email_type(self):
+        response = self.client.get("/register")
+        self.assertIn(b'type="email" name="email"', response.data)
+        self.assertIn(b'id="password" type="password"', response.data)
+        self.assertIn(b'data-password-toggle', response.data)
+        self.assertIn(b'aria-label="Show password"', response.data)
+
+    def test_fidelia_can_remove_legacy_pending_member_registration(self):
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                cursor = connection.execute(
+                    """
+                    INSERT INTO members (username, display_name, password_hash,
+                        is_active, registration_status)
+                    VALUES (?, ?, ?, 0, 'PENDING')
+                    """,
+                    ("old-pending", "Old Pending Member", "unused-hash"),
+                )
+                member_id = cursor.lastrowid
+                connection.commit()
+            finally:
+                connection.close()
+
+        self._login("fidelia", "long-password-one")
+        directory = self.client.get("/members")
+        self.assertIn(b"Remove registration", directory.data)
+        removed = self.client.post(
+            f"/members/{member_id}/remove-registration",
+            data={"csrf_token": self._csrf()},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Pending member registration removed", removed.data)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT id FROM members WHERE id = ?", (member_id,)
+                    ).fetchone()
+                )
+            finally:
+                connection.close()
+
+    def test_fidelia_can_remove_pending_visitor_but_not_active_visitor(self):
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                cursor = connection.execute(
+                    """
+                    INSERT INTO visitors
+                        (display_name, email, password_hash, is_verified, created_at)
+                    VALUES (?, ?, ?, 0, ?)
+                    """,
+                    (
+                        "Pending Visitor",
+                        "pending@example.test",
+                        "unused-hash",
+                        "2026-12-26T00:00:00+00:00",
+                    ),
+                )
+                visitor_id = cursor.lastrowid
+                connection.commit()
+            finally:
+                connection.close()
+
+        self._login("elisa", "long-password-three")
+        denied = self.client.post(
+            f"/visitors/{visitor_id}/remove-pending",
+            data={"csrf_token": self._csrf()},
+        )
+        self.assertEqual(denied.status_code, 403)
+
+        self._login("fidelia", "long-password-one")
+        directory = self.client.get("/members")
+        self.assertIn(b"Pending visitor signups", directory.data)
+        self.assertIn(b"pending@example.test", directory.data)
+        removed = self.client.post(
+            f"/visitors/{visitor_id}/remove-pending",
+            data={"csrf_token": self._csrf()},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Pending visitor signup removed", removed.data)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM visitors WHERE id = ?", (visitor_id,)
+                    ).fetchone()[0],
+                    0,
+                )
+            finally:
+                connection.close()
+
+        self.client.post("/logout", data={"csrf_token": self._csrf()})
+        response = self._register_visitor(
+            "Verified Visitor", "verified@example.test"
+        )
+        self.assertIn(b"Welcome, Verified Visitor", response.data)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                verified_id = connection.execute(
+                    "SELECT id FROM visitors WHERE email = ?",
+                    ("verified@example.test",),
+                ).fetchone()[0]
+            finally:
+                connection.close()
+        self._login("fidelia", "long-password-one")
+        forbidden_delete = self.client.post(
+            f"/visitors/{verified_id}/remove-pending",
+            data={"csrf_token": self._csrf()},
+        )
+        self.assertEqual(forbidden_delete.status_code, 404)
+
+    def test_record_manager_can_remove_approver_and_their_own_account(self):
+        manager_id = self.member_ids["fidelia"]
+        approver_id = self.member_ids["vainqueur"]
+        self._login("fidelia", "long-password-one")
+
+        removed_approver = self.client.post(
+            "/members/remove",
+            data={"csrf_token": self._csrf(), "member_id": str(approver_id)},
+            follow_redirects=True,
+        )
+        self.assertIn(b"IGIRANEZA Vainqueur and their linked records were permanently removed", removed_approver.data)
+
+        removed_manager = self.client.post(
+            "/members/remove",
+            data={"csrf_token": self._csrf(), "member_id": str(manager_id)},
+            follow_redirects=True,
+        )
+        self.assertIn(b"UFITINEMA Fidelia and their linked records were permanently removed", removed_manager.data)
+        self.assertIn(b"Sign in", removed_manager.data)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT id FROM members WHERE id IN (?, ?)",
+                        (approver_id, manager_id),
+                    ).fetchone()
+                )
+            finally:
+                connection.close()
 
     def test_existing_database_migrates_profiles_without_changing_roles(self):
         legacy_path = Path(self.temporary_directory.name) / "legacy.sqlite3"
@@ -510,6 +663,190 @@ class CooperativeAppTests(unittest.TestCase):
         self.assertIn(b"treasurer@example.test", response.data)
         self.assertIn(b"Treasurer", response.data)
         self.assertIn(b"Active", response.data)
+
+    def test_only_fidelia_can_remove_members_and_linked_records_are_deleted_atomically(self):
+        manager_id = self.member_ids["fidelia"]
+        approver_id = self.member_ids["vainqueur"]
+        target_id = self.member_ids["elisa"]
+
+        self._login("elisa", "long-password-three")
+        denied = self.client.post(
+            f"/members/{target_id}/remove",
+            data={"csrf_token": self._csrf()},
+        )
+        self.assertEqual(denied.status_code, 403)
+
+        self._login("fidelia", "long-password-one")
+        directory = self.client.get("/members")
+        self.assertIn(b'action="/members/remove"', directory.data)
+        self.assertIn(f'<option value="{target_id}">NIYOMUGABO Elisa</option>'.encode(), directory.data)
+        self.assertIn(f'<option value="{manager_id}">UFITINEMA Fidelia</option>'.encode(), directory.data)
+        self.assertIn(f'<option value="{approver_id}">IGIRANEZA Vainqueur</option>'.encode(), directory.data)
+        self.assertNotIn(f'action="/members/{target_id}/remove"'.encode(), directory.data)
+        self.assertLess(
+            directory.data.rfind(b"</article>"),
+            directory.data.index(b"MEMBER MANAGEMENT"),
+        )
+
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                connection.execute(
+                    """
+                    INSERT INTO savings
+                        (member_id, amount, paid_on, note, status)
+                    VALUES (?, 10000, '2026-12-01', 'Member contribution', 'APPROVED')
+                    """,
+                    (target_id,),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO savings
+                        (member_id, amount, paid_on, note, status, decision_by)
+                    VALUES (?, 5000, '2026-12-02', 'Reviewed by removed member',
+                        'APPROVED', ?)
+                    """,
+                    (approver_id, target_id),
+                )
+                target_activity = connection.execute(
+                    """
+                    INSERT INTO activities
+                        (activity_on, description, notes, created_by, created_at)
+                    VALUES ('2026-12-03', 'Removed member activity', '', ?,
+                        '2026-12-03T00:00:00+00:00')
+                    """,
+                    (target_id,),
+                ).lastrowid
+                shared_activity = connection.execute(
+                    """
+                    INSERT INTO activities
+                        (activity_on, description, notes, created_by, created_at)
+                    VALUES ('2026-12-04', 'Other member activity', '', ?,
+                        '2026-12-04T00:00:00+00:00')
+                    """,
+                    (approver_id,),
+                ).lastrowid
+                archived_activity = connection.execute(
+                    """
+                    INSERT INTO activities
+                        (activity_on, description, notes, created_by, created_at,
+                            deleted_at, deleted_by)
+                    VALUES ('2026-12-05', 'Archived activity', '', ?,
+                        '2026-12-05T00:00:00+00:00', '2026-12-06T00:00:00+00:00', ?)
+                    """,
+                    (approver_id, target_id),
+                ).lastrowid
+                connection.executemany(
+                    """
+                    INSERT INTO activity_members (activity_id, member_id)
+                    VALUES (?, ?)
+                    """,
+                    [
+                        (target_activity, target_id),
+                        (shared_activity, target_id),
+                        (shared_activity, approver_id),
+                        (archived_activity, target_id),
+                    ],
+                )
+                connection.execute(
+                    """
+                    INSERT INTO outside_funds
+                        (amount, received_on, source, note, created_by, created_at)
+                    VALUES (20000, '2026-12-05', 'Removed member', '', ?,
+                        '2026-12-05T00:00:00+00:00')
+                    """,
+                    (target_id,),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO outside_funds
+                        (amount, received_on, source, note, created_by, created_at,
+                            deleted_at, deleted_by)
+                    VALUES (1000, '2026-12-06', 'Archived record', '',
+                        ?, '2026-12-06T00:00:00+00:00', '2026-12-07T00:00:00+00:00', ?)
+                    """,
+                    (approver_id, target_id),
+                )
+                first_debt = connection.execute(
+                    """
+                    INSERT INTO debts
+                        (direction, person_name, received_on, amount, repay_by,
+                            note, created_by, created_at)
+                    VALUES ('LENT', 'Removed member debt', '2026-12-08', 8000,
+                        '2027-01-08', '', ?, '2026-12-08T00:00:00+00:00')
+                    """,
+                    (target_id,),
+                ).lastrowid
+                second_debt = connection.execute(
+                    """
+                    INSERT INTO debts
+                        (direction, person_name, received_on, amount, repay_by,
+                            note, created_by, created_at)
+                    VALUES ('BORROWED', 'Other member debt', '2026-12-09', 9000,
+                        '2027-01-09', '', ?, '2026-12-09T00:00:00+00:00')
+                    """,
+                    (approver_id,),
+                ).lastrowid
+                connection.executemany(
+                    """
+                    INSERT INTO debt_repayments
+                        (debt_id, amount, paid_on, created_by, created_at)
+                    VALUES (?, 1000, '2026-12-10', ?, '2026-12-10T00:00:00+00:00')
+                    """,
+                    [
+                        (first_debt, approver_id),
+                        (second_debt, target_id),
+                    ],
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+        removed = self.client.post(
+            "/members/remove",
+            data={"csrf_token": self._csrf(), "member_id": str(target_id)},
+            follow_redirects=True,
+        )
+        self.assertIn(b"NIYOMUGABO Elisa and their linked records were permanently removed", removed.data)
+        self.assertNotIn(b"NIYOMUGABO Elisa", self.client.get("/members").data)
+
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT id FROM members WHERE id = ?", (target_id,)
+                    ).fetchone()
+                )
+                for table in (
+                    "savings",
+                    "outside_funds",
+                    "debts",
+                    "debt_repayments",
+                ):
+                    self.assertEqual(
+                        connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],
+                        0,
+                        table,
+                    )
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT description FROM activities"
+                    ).fetchall(),
+                    [("Other member activity",)],
+                )
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT member_id FROM activity_members"
+                    ).fetchall(),
+                    [(approver_id,)],
+                )
+            finally:
+                connection.close()
 
     def test_fidelia_can_edit_profile_and_inactive_member_cannot_sign_in(self):
         self._login("fidelia", "long-password-one")

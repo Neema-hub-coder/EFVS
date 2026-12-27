@@ -31,6 +31,14 @@
             <button class="link-button" type="submit">Sign out</button>
           </form>
         </div>
+      {% elif current_visitor %}
+        <div class="visitor-account">
+          <span>{{ current_visitor['display_name'] }} · VISITOR</span>
+          <form action="{{ url_for('visitor_logout') }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="link-button" type="submit">Sign out</button>
+          </form>
+        </div>
       {% endif %}
     </header>
     <div class="app-main">

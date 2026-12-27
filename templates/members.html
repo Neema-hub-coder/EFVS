@@ -31,6 +31,35 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button class="button button-primary" type="submit">Approve registration</button>
         </form>
+        <form method="post" action="{{ url_for('remove_registration', member_id=member['id']) }}" onsubmit="return confirm('Remove this pending member registration?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="button button-muted" type="submit">Remove registration</button>
+        </form>
+      </article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% if can_manage_records and pending_visitors %}
+<section class="panel">
+  <div class="section-heading">
+    <div><p class="eyebrow">VISITOR SIGNUPS</p><h2>Pending visitor signups</h2></div>
+  </div>
+  <div class="member-grid">
+    {% for visitor in pending_visitors %}
+      <article class="panel member-card pending-member-card">
+        <div class="member-card-heading">
+          <div class="member-avatar" aria-hidden="true">{{ visitor['display_name'][0]|upper }}</div>
+          <div class="member-heading-copy"><h2>{{ visitor['display_name'] }}</h2></div>
+          <span class="badge badge-pending">Pending</span>
+        </div>
+        <dl class="member-details">
+          <div><dt>Email</dt><dd>{{ visitor['email'] }}</dd></div>
+        </dl>
+        <form method="post" action="{{ url_for('remove_pending_visitor', visitor_id=visitor['id']) }}" onsubmit="return confirm('Remove this unverified visitor signup?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="button button-muted" type="submit">Remove signup</button>
+        </form>
       </article>
     {% endfor %}
   </div>
@@ -55,9 +84,33 @@
         <div><dt>Location</dt><dd>{{ member['location'] or "Not provided" }}</dd></div>
       </dl>
       {% if can_manage_records %}
-        <a class="button button-small" href="{{ url_for('edit_member', member_id=member['id']) }}">Edit profile</a>
+        <div class="record-actions">
+          <a class="button button-small" href="{{ url_for('edit_member', member_id=member['id']) }}">Edit profile</a>
+        </div>
       {% endif %}
     </article>
   {% endfor %}
 </section>
+{% if can_manage_records %}
+<section class="panel">
+  <div class="section-heading">
+    <div>
+      <p class="eyebrow">MEMBER MANAGEMENT</p>
+      <h2>Remove a member</h2>
+    </div>
+  </div>
+  <form method="post" action="{{ url_for('remove_member') }}" onsubmit="return confirm('Permanently remove the selected member and all their linked savings, debt, and activity records? This cannot be undone. Removing the records manager or approver may leave that role unassigned.');">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="member-to-remove">Choose a member</label>
+    <select id="member-to-remove" name="member_id" required>
+      <option value="" selected disabled>Select a member to remove</option>
+      {% for member in members %}
+        <option value="{{ member['id'] }}">{{ member['display_name'] }}</option>
+      {% endfor %}
+    </select>
+    <button class="button button-muted" type="submit">Remove selected member</button>
+    <p class="form-hint">Removing a member permanently deletes their account and linked records.</p>
+  </form>
+</section>
+{% endif %}
 {% endblock %}
