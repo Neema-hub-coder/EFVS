@@ -43,10 +43,19 @@
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <button class="button button-small {{ 'button-muted' if not show_archived else '' }}" type="submit">{{ "Restore" if show_archived else "Archive" }}</button>
             </form>
+            <form method="post" action="{{ url_for('delete_activity', activity_id=activity['id']) }}" onsubmit="return confirm('Permanently delete this activity and its participant links? This cannot be undone.');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="button button-small button-muted" type="submit">Delete</button>
+            </form>
           </div>
         {% endif %}
       </article>
     {% endfor %}</div>
-  {% else %}<p class="empty-state">{{ "There are no archived activities." if show_archived else "No activities recorded yet." }}</p>{% endif %}
+  {% else %}
+    <p class="empty-state">{{ "There are no archived activities." if show_archived else "No activities recorded yet." }}</p>
+    {% if can_manage_records and not show_archived %}
+      <p class="form-hint">Record an activity above. After it is saved, its card will show the Edit, Archive, and Delete options.</p>
+    {% endif %}
+  {% endif %}
 </section>
 {% endblock %}

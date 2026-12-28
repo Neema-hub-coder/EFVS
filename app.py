@@ -319,23 +319,37 @@ def create_app(test_config=None):
 
         return wrapped
 
-    def set_archived_record(table, record_id, archived, label):
-        if not g.member["is_record_manager"]:
+    def set_archived_record(
+        table,
+        record_id,
+        archived,
+        label,
+        required_role="is_record_manager",
+        required_status=None,
+    ):
+        if required_role and not g.member[required_role]:
             abort(403)
         archived_at = datetime.now(timezone.utc).isoformat(timespec="seconds") if archived else None
         archived_by = g.member["id"] if archived else None
         expected_state = "IS NULL" if archived else "IS NOT NULL"
+        conditions = [f"id = ?", f"deleted_at {expected_state}"]
+        params = [archived_at, archived_by, record_id]
+        if required_status:
+            conditions.append("status = ?")
+            params.append(required_status)
         with get_db() as db:
             result = db.execute(
                 f"""
                 UPDATE {table}
                 SET deleted_at = ?, deleted_by = ?
-                WHERE id = ? AND deleted_at {expected_state}
+                WHERE {" AND ".join(conditions)}
                 """,
-                (archived_at, archived_by, record_id),
+                params,
             )
         if result.rowcount:
             flash(f"{label} {'archived' if archived else 'restored'}.", "success")
+        elif required_status:
+            flash(f"Only pending {label.lower()} can be archived.", "error")
         else:
             flash(f"{label} was already {'archived' if archived else 'restored'}.", "error")
 
@@ -529,12 +543,10 @@ def create_app(test_config=None):
         if g.get("visitor"):
             return redirect(url_for("visitor_home"))
         if request.method == "POST":
-            identity = request.form.get(
-                "identity", request.form.get("username", "")
-            ).strip()
+            username = request.form.get("username", "").strip().lower()
             password = request.form.get("password", "")
             member = get_db().execute(
-                "SELECT * FROM members WHERE username = ?", (identity.lower(),)
+                "SELECT * FROM members WHERE username = ?", (username,)
             ).fetchone()
             if member and check_password_hash(member["password_hash"], password):
                 if member["registration_status"] == "PENDING":
@@ -548,22 +560,7 @@ def create_app(test_config=None):
                 session["csrf_token"] = secrets.token_urlsafe(32)
                 session["welcome_pending"] = True
                 return redirect(url_for("welcome"))
-            visitor = get_db().execute(
-                "SELECT * FROM visitors WHERE email = ? COLLATE NOCASE",
-                (identity.strip().lower(),),
-            ).fetchone()
-            if visitor and check_password_hash(visitor["password_hash"], password):
-                if not visitor["is_verified"]:
-                    with get_db() as db:
-                        db.execute(
-                            "UPDATE visitors SET is_verified = 1 WHERE id = ?",
-                            (visitor["id"],),
-                        )
-                session.clear()
-                session["visitor_id"] = visitor["id"]
-                session["csrf_token"] = secrets.token_urlsafe(32)
-                return redirect(url_for("visitor_home"))
-            flash("Username/email or password is incorrect.", "error")
+            flash("Username or password is incorrect.", "error")
         return render_template("login.html")
 
     @app.route("/register", methods=("GET", "POST"))
@@ -597,11 +594,23 @@ def create_app(test_config=None):
                     flash(error, "error")
             else:
                 existing = get_db().execute(
-                    "SELECT id, is_verified FROM visitors WHERE email = ? COLLATE NOCASE",
+                    """
+                    SELECT id, is_verified, password_hash FROM visitors
+                    WHERE email = ? COLLATE NOCASE
+                    """,
                     (values["email"],),
                 ).fetchone()
                 if existing and existing["is_verified"]:
-                    flash("This email already has a visitor account. Please sign in.", "error")
+                    if check_password_hash(existing["password_hash"], password):
+                        session.clear()
+                        session["visitor_id"] = existing["id"]
+                        session["csrf_token"] = secrets.token_urlsafe(32)
+                        flash("Welcome back to EFVS.", "success")
+                        return redirect(url_for("visitor_home"))
+                    flash(
+                        "This email already has a visitor account. Enter its existing password to continue.",
+                        "error",
+                    )
                 else:
                     with get_db() as db:
                         if existing:
@@ -741,14 +750,19 @@ def create_app(test_config=None):
 
     @app.route("/savings/<int:saving_id>/edit", methods=("GET", "POST"))
     @login_required
-    @record_manager_required
     def edit_saving(saving_id):
         db = get_db()
         entry = db.execute(
-            "SELECT * FROM savings WHERE id = ? AND deleted_at IS NULL", (saving_id,)
+            """
+            SELECT * FROM savings
+            WHERE id = ? AND deleted_at IS NULL AND status = 'PENDING'
+            """,
+            (saving_id,),
         ).fetchone()
         if entry is None:
             abort(404)
+        if g.member["is_approver"] and entry["member_id"] != g.member["id"]:
+            abort(403)
         if request.method == "POST":
             amount_text = request.form.get("amount", "").strip()
             try:
@@ -769,15 +783,18 @@ def create_app(test_config=None):
                     flash(error, "error")
             else:
                 with db:
-                    db.execute(
+                    result = db.execute(
                         """
                         UPDATE savings
                         SET amount = ?, paid_on = ?, note = ?, status = 'PENDING',
                             decision_by = NULL, decision_at = NULL, decision_note = ''
-                        WHERE id = ? AND deleted_at IS NULL
+                        WHERE id = ? AND deleted_at IS NULL AND status = 'PENDING'
                         """,
                         (amount, paid_on, note, saving_id),
                     )
+                if result.rowcount != 1:
+                    flash("Only pending payments can be edited.", "error")
+                    return redirect(url_for("savings_page"))
                 flash("Payment updated and sent for approval again.", "success")
                 return redirect(url_for("savings_page"))
         return render_template("edit_saving.html", entry=entry)
@@ -789,6 +806,9 @@ def create_app(test_config=None):
         entry = db.execute("SELECT * FROM savings WHERE id = ?", (saving_id,)).fetchone()
         if entry is None:
             abort(404)
+        if entry["status"] != "PENDING" or entry["deleted_at"] is not None:
+            flash("Only active pending payments can be reviewed.", "error")
+            return redirect(url_for("savings_page"))
         approver = db.execute(
             "SELECT id FROM members WHERE is_approver = 1"
         ).fetchone()
@@ -811,7 +831,7 @@ def create_app(test_config=None):
                 """
                 UPDATE savings
                 SET status = ?, decision_by = ?, decision_at = ?, decision_note = ?
-                WHERE id = ? AND status = 'PENDING'
+                WHERE id = ? AND status = 'PENDING' AND deleted_at IS NULL
                 """,
                 (
                     decision,
@@ -829,27 +849,64 @@ def create_app(test_config=None):
 
     @app.post("/savings/<int:saving_id>/archive")
     @login_required
-    @record_manager_required
     def archive_saving(saving_id):
         exists = get_db().execute(
-            "SELECT 1 FROM savings WHERE id = ?", (saving_id,)
+            "SELECT member_id, status, deleted_at FROM savings WHERE id = ?",
+            (saving_id,),
         ).fetchone()
         if exists is None:
             abort(404)
-        set_archived_record("savings", saving_id, True, "Savings payment")
+        if exists["status"] != "PENDING" or exists["deleted_at"] is not None:
+            flash("Only pending payments can be archived.", "error")
+            return redirect(url_for("savings_page"))
+        if (
+            g.member["is_approver"]
+            and exists["member_id"] != g.member["id"]
+        ):
+            abort(403)
+        set_archived_record(
+            "savings",
+            saving_id,
+            True,
+            "Savings payment",
+            required_role=None,
+            required_status="PENDING",
+        )
         return redirect(url_for("savings_page"))
 
     @app.post("/savings/<int:saving_id>/restore")
     @login_required
-    @record_manager_required
     def restore_saving(saving_id):
         exists = get_db().execute(
             "SELECT 1 FROM savings WHERE id = ?", (saving_id,)
         ).fetchone()
         if exists is None:
             abort(404)
-        set_archived_record("savings", saving_id, False, "Savings payment")
+        set_archived_record(
+            "savings", saving_id, False, "Savings payment", "is_approver"
+        )
         return redirect(url_for("savings_page"))
+
+    @app.post("/savings/<int:saving_id>/delete")
+    @login_required
+    def delete_archived_saving(saving_id):
+        db = get_db()
+        archived = db.execute(
+            "SELECT 1 FROM savings WHERE id = ? AND deleted_at IS NOT NULL",
+            (saving_id,),
+        ).fetchone()
+        if archived is None:
+            abort(404)
+        with db:
+            result = db.execute(
+                "DELETE FROM savings WHERE id = ? AND deleted_at IS NOT NULL",
+                (saving_id,),
+            )
+        if result.rowcount != 1:
+            flash("This payment is no longer archived and could not be deleted.", "error")
+        else:
+            flash("Archived payment permanently deleted.", "success")
+        return redirect(url_for("savings_page", archived=1))
 
     @app.get("/members")
     @login_required
@@ -1281,6 +1338,21 @@ def create_app(test_config=None):
         if exists is None:
             abort(404)
         set_archived_record("activities", activity_id, False, "Activity")
+        return redirect(url_for("activities_page"))
+
+    @app.post("/activities/<int:activity_id>/delete")
+    @login_required
+    @record_manager_required
+    def delete_activity(activity_id):
+        db = get_db()
+        with db:
+            result = db.execute(
+                "DELETE FROM activities WHERE id = ?",
+                (activity_id,),
+            )
+        if result.rowcount != 1:
+            abort(404)
+        flash("Activity permanently deleted.", "success")
         return redirect(url_for("activities_page"))
 
     @app.get("/debts")

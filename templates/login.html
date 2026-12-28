@@ -2,12 +2,12 @@
 {% block title %}Sign in · EFVS Limited Company{% endblock %}
 {% block content %}
 <section class="auth-card">
-  <p class="eyebrow">MEMBER &amp; VISITOR ACCESS</p>
+  <p class="eyebrow">MEMBER SIGN IN</p>
   <h1>Welcome back</h1>
-  <p class="muted">Members sign in with a username. Visitors sign in with their email address.</p>
+  <p class="muted">Members sign in with a username. Visitors can register for public access.</p>
   <form method="post" class="stack-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Username or visitor email<input name="identity" autocomplete="username" required autofocus></label>
+    <label>Username<input name="username" autocomplete="username" required autofocus></label>
     <label>Password
       <div class="password-field">
         <input id="password" type="password" name="password" autocomplete="current-password" required>

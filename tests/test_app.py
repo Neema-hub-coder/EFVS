@@ -316,7 +316,8 @@ class CooperativeAppTests(unittest.TestCase):
     def test_login_form_has_accessible_password_visibility_control(self):
         response = self.client.get("/login")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Username or visitor email", response.data)
+        self.assertIn(b">Username<", response.data)
+        self.assertNotIn(b"visitor email", response.data.lower())
         self.assertIn(b"Register here", response.data)
         self.assertNotIn(b"Create a visitor account", response.data)
         self.assertIn(b'id="password" type="password"', response.data)
@@ -329,6 +330,7 @@ class CooperativeAppTests(unittest.TestCase):
         self.assertIn(b">Register</h1>", registration_form.data)
         self.assertIn(b"Register here", registration_form.data)
         self.assertNotIn(b"verification", registration_form.data.lower())
+        self.assertIn(b"same email and password", registration_form.data)
         self.assertNotIn(b'name="username"', registration_form.data)
         self.assertNotIn(b'name="phone"', registration_form.data)
         self.assertNotIn(b'name="password_confirmation"', registration_form.data)
@@ -369,10 +371,20 @@ class CooperativeAppTests(unittest.TestCase):
             "/login",
             data={
                 "csrf_token": self._csrf(),
-                "identity": "aline@example.test",
+                "username": "aline@example.test",
                 "password": "aline-visitor-password",
             },
             follow_redirects=True,
+        )
+        self.assertIn(b"Username or password is incorrect.", response.data)
+        self.assertNotIn(b"Welcome, Aline Visitor", response.data)
+
+        rejected_registration = self._register_visitor(
+            "Aline Visitor", "aline@example.test", "wrong-visitor-password"
+        )
+        self.assertIn(b"existing password to continue", rejected_registration.data)
+        response = self._register_visitor(
+            "Aline Visitor", "aline@example.test", "aline-visitor-password"
         )
         self.assertIn(b"Welcome, Aline Visitor", response.data)
 
@@ -918,14 +930,46 @@ class CooperativeAppTests(unittest.TestCase):
         response = self._login("newtreasurer", "new-member-password")
         self.assertIn(b"This account is inactive", response.data)
 
-    def test_only_fidelia_account_has_record_management_controls(self):
+    def test_record_manager_role_is_reserved_for_fidelia_but_all_can_edit_pending_savings(self):
         self._record_savings()
         self._login("elisa", "long-password-three")
-        self.assertNotIn(b'href="/savings/1/edit"', self.client.get("/savings").data)
+        member_savings_page = self.client.get("/savings")
+        self.assertIn(b'href="/savings/1/edit"', member_savings_page.data)
+        self.assertIn(b">Archive</button>", member_savings_page.data)
         self._login("vainqueur", "long-password-two")
-        self.assertNotIn(b'href="/savings/1/edit"', self.client.get("/savings").data)
+        approver_savings_page = self.client.get("/savings")
+        self.assertNotIn(b'href="/savings/1/edit"', approver_savings_page.data)
+        self.assertNotIn(b">Archive</button>", approver_savings_page.data)
+        self.assertIn(b">Approve</button>", approver_savings_page.data)
+        self.client.post(
+            "/savings",
+            data={
+                "csrf_token": self._csrf(),
+                "amount": "25000",
+                "paid_on": "2026-12-04",
+                "note": "Approver contribution",
+            },
+        )
+        approver_own_page = self.client.get("/savings")
+        self.assertIn(b'href="/savings/2/edit"', approver_own_page.data)
+        self.assertIn(b'action="/savings/2/archive"', approver_own_page.data)
+
         self._login("fidelia", "long-password-one")
-        self.assertIn(b'href="/savings/1/edit"', self.client.get("/savings").data)
+        approver_entry_edit = self.client.get("/savings/1/edit")
+        self.assertEqual(approver_entry_edit.status_code, 200)
+
+        self._login("vainqueur", "long-password-two")
+        denied_edit = self.client.get("/savings/1/edit")
+        self.assertEqual(denied_edit.status_code, 403)
+        denied_archive = self.client.post(
+            "/savings/1/archive",
+            data={"csrf_token": self._csrf()},
+        )
+        self.assertEqual(denied_archive.status_code, 403)
+        self._login("fidelia", "long-password-one")
+        manager_savings_page = self.client.get("/savings")
+        self.assertIn(b'href="/savings/1/edit"', manager_savings_page.data)
+        self.assertIn(b">Archive</button>", manager_savings_page.data)
         with self.app.app_context():
             from flask import current_app
             import sqlite3
@@ -1079,7 +1123,9 @@ class CooperativeAppTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
 
         self._login("fidelia", "long-password-one")
-        self.assertIn(b"Record an activity", self.client.get("/activities").data)
+        empty_page = self.client.get("/activities")
+        self.assertIn(b"Record an activity", empty_page.data)
+        self.assertIn(b"After it is saved, its card will show the Edit, Archive, and Delete options.", empty_page.data)
         response = self.client.post(
             "/activities",
             data={"csrf_token": self._csrf(), **activity_data},
@@ -1091,52 +1137,48 @@ class CooperativeAppTests(unittest.TestCase):
         self.assertIn(b"Cooperative planning", self.client.get("/activities").data)
         self.assertNotIn(b"Record an activity", self.client.get("/activities").data)
 
-    def test_only_fidelia_can_archive_and_restore_payment(self):
+    def test_any_member_can_edit_and_archive_pending_payment_but_only_approver_can_restore(self):
         self._record_savings()
-        self._login("vainqueur", "long-password-two")
-        self.client.post(
-            "/savings/1/decision",
-            data={"csrf_token": self._csrf(), "decision": "APPROVED"},
+        pending_page = self.client.get("/savings")
+        self.assertIn(b'href="/savings/1/edit"', pending_page.data)
+        self.assertIn(b">Archive</button>", pending_page.data)
+        edited = self.client.post(
+            "/savings/1/edit",
+            data={
+                "csrf_token": self._csrf(),
+                "amount": "55000",
+                "paid_on": "2026-12-03",
+                "note": "Edited by member",
+            },
+            follow_redirects=True,
         )
+        self.assertIn(b"Payment updated", edited.data)
+        self.assertIn(b"55,000 RWF", edited.data)
 
-        self._login("elisa", "long-password-three")
-        response = self.client.post(
-            "/savings/1/archive",
-            data={"csrf_token": self._csrf()},
-        )
-        self.assertEqual(response.status_code, 403)
-
-        self._login("fidelia", "long-password-one")
-        self.assertEqual(self.client.get("/savings/1/edit").status_code, 200)
         response = self.client.post(
             "/savings/1/archive",
             data={"csrf_token": self._csrf()},
         )
         self.assertEqual(response.status_code, 302)
-        self.assertNotIn(b"Monthly contribution", self.client.get("/savings").data)
-        self.assertIn(b"Monthly contribution", self.client.get("/savings?archived=1").data)
-        self._login("vainqueur", "long-password-two")
-        self.assertIn(b"0 RWF", self.client.get("/").data)
+        archived_page = self.client.get("/savings?archived=1")
+        self.assertIn(b"Edited by member", archived_page.data)
+        self.assertEqual(self.client.get("/savings/1/edit").status_code, 404)
 
-        self._login("fidelia", "long-password-one")
+        response = self.client.post(
+            "/savings/1/restore",
+            data={"csrf_token": self._csrf()},
+        )
+        self.assertEqual(response.status_code, 403)
+
+        self._login("vainqueur", "long-password-two")
+        self.assertIn(b">Restore</button>", self.client.get("/savings?archived=1").data)
         response = self.client.post(
             "/savings/1/restore",
             data={"csrf_token": self._csrf()},
         )
         self.assertEqual(response.status_code, 302)
-        self._login("vainqueur", "long-password-two")
-        self.assertIn(b"50,000 RWF", self.client.get("/").data)
 
-    def test_only_fidelia_can_archive_payments_not_approver_or_owner(self):
-        self._record_savings()
-        self._login("elisa", "long-password-three")
-        response = self.client.post(
-            "/savings/1/archive",
-            data={"csrf_token": self._csrf()},
-        )
-        self.assertEqual(response.status_code, 403)
-
-    def test_only_fidelia_can_edit_payment_and_edited_approval_is_reset(self):
+    def test_approved_payment_cannot_be_edited_or_archived_by_any_member(self):
         self._record_savings()
         self._login("vainqueur", "long-password-two")
         self.client.post(
@@ -1144,18 +1186,86 @@ class CooperativeAppTests(unittest.TestCase):
             data={"csrf_token": self._csrf(), "decision": "APPROVED"},
         )
 
-        self._login("elisa", "long-password-three")
-        response = self.client.post(
-            "/savings/1/edit",
-            data={
-                "csrf_token": self._csrf(),
-                "amount": "60000",
-                "paid_on": "2026-12-05",
-                "note": "Edited by another member",
-            },
-        )
-        self.assertEqual(response.status_code, 403)
+        for username, password in (
+            ("elisa", "long-password-three"),
+            ("vainqueur", "long-password-two"),
+            ("fidelia", "long-password-one"),
+        ):
+            self._login(username, password)
+            self.assertEqual(self.client.get("/savings/1/edit").status_code, 404)
+            response = self.client.post(
+                "/savings/1/archive",
+                data={"csrf_token": self._csrf()},
+            )
+            self.assertEqual(response.status_code, 302)
+            self.assertNotIn(b">Archive</button>", self.client.get("/savings").data)
+        with self.app.app_context():
+            from flask import current_app
 
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                status, deleted_at = connection.execute(
+                    "SELECT status, deleted_at FROM savings WHERE id = 1"
+                ).fetchone()
+            finally:
+                connection.close()
+        self.assertEqual(status, "APPROVED")
+        self.assertIsNone(deleted_at)
+
+    def test_any_member_can_permanently_delete_archived_payment(self):
+        self._record_savings()
+        response = self.client.post(
+            "/savings/1/archive",
+            data={"csrf_token": self._csrf()},
+        )
+        self.assertEqual(response.status_code, 302)
+        archived_page = self.client.get("/savings?archived=1")
+        self.assertIn(b">Delete</button>", archived_page.data)
+        self.assertNotIn(b">Restore</button>", archived_page.data)
+        self._login("fidelia", "long-password-one")
+        archived_page = self.client.get("/savings?archived=1")
+        self.assertIn(b">Delete</button>", archived_page.data)
+        removed = self.client.post(
+            "/savings/1/delete",
+            data={"csrf_token": self._csrf()},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Archived payment permanently deleted", removed.data)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT id FROM savings WHERE id = 1"
+                    ).fetchone()
+                )
+            finally:
+                connection.close()
+
+    def test_active_payment_cannot_be_permanently_deleted(self):
+        self._record_savings()
+        response = self.client.post(
+            "/savings/1/delete",
+            data={"csrf_token": self._csrf()},
+        )
+        self.assertEqual(response.status_code, 404)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                self.assertIsNotNone(
+                    connection.execute(
+                        "SELECT id FROM savings WHERE id = 1"
+                    ).fetchone()
+                )
+            finally:
+                connection.close()
+
+    def test_pending_savings_edit_returns_to_approval_and_approved_payment_is_locked(self):
+        self._record_savings()
         self._login("fidelia", "long-password-one")
         response = self.client.post(
             "/savings/1/edit",
@@ -1178,16 +1288,12 @@ class CooperativeAppTests(unittest.TestCase):
         )
         self.assertIn(b"Approved", response.data)
 
-        self._login("vainqueur", "long-password-two")
-        response = self.client.post(
-            "/savings/1/archive",
-            data={"csrf_token": self._csrf()},
-        )
-        self.assertEqual(response.status_code, 403)
+        self._login("elisa", "long-password-three")
+        self.assertEqual(self.client.get("/savings/1/edit").status_code, 404)
 
-    def test_fidelia_can_archive_multiple_payments_one_by_one(self):
+    def test_members_can_archive_multiple_pending_payments_one_by_one(self):
         self._record_savings("50000")
-        self._login("fidelia", "long-password-one")
+        self._login("vainqueur", "long-password-two")
         self.client.post(
             "/savings",
             data={
@@ -1198,7 +1304,7 @@ class CooperativeAppTests(unittest.TestCase):
             },
         )
 
-        self._login("fidelia", "long-password-one")
+        self._login("elisa", "long-password-three")
         response = self.client.post(
             "/savings/1/archive",
             data={"csrf_token": self._csrf()},
@@ -1206,6 +1312,7 @@ class CooperativeAppTests(unittest.TestCase):
         )
         self.assertIn(b"25,000 RWF", response.data)
         self.assertNotIn(b"50,000 RWF", response.data)
+        self._login("vainqueur", "long-password-two")
         response = self.client.post(
             "/savings/2/archive",
             data={"csrf_token": self._csrf()},
@@ -1292,6 +1399,57 @@ class CooperativeAppTests(unittest.TestCase):
         )
         self.assertIn(b"Updated planning meeting", response.data)
         self.assertIn(b"Bring budget proposal.", response.data)
+
+    def test_only_fidelia_can_permanently_delete_activity_and_participant_links(self):
+        self._login("fidelia", "long-password-one")
+        created = self.client.post(
+            "/activities",
+            data={
+                "csrf_token": self._csrf(),
+                "activity_on": "2026-12-03",
+                "description": "Activity to delete",
+                "participants": [str(self.member_ids["elisa"])],
+                "notes": "",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b'href="/activities/1/edit"', created.data)
+        self.assertIn(b'action="/activities/1/delete"', created.data)
+
+        self._login("vainqueur", "long-password-two")
+        self.assertNotIn(b'action="/activities/1/delete"', self.client.get("/activities").data)
+        denied = self.client.post(
+            "/activities/1/delete",
+            data={"csrf_token": self._csrf()},
+        )
+        self.assertEqual(denied.status_code, 403)
+
+        self._login("fidelia", "long-password-one")
+        deleted = self.client.post(
+            "/activities/1/delete",
+            data={"csrf_token": self._csrf()},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Activity permanently deleted.", deleted.data)
+        self.assertNotIn(b"Activity to delete", deleted.data)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT id FROM activities WHERE id = 1"
+                    ).fetchone()
+                )
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM activity_members WHERE activity_id = 1"
+                    ).fetchone()[0],
+                    0,
+                )
+            finally:
+                connection.close()
 
     def test_outside_funds_are_separate_and_managed_by_savings_approver(self):
         self._login("elisa", "long-password-three")
