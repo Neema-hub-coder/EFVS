@@ -23,7 +23,8 @@
     <a href="{{ url_for('savings_page', archived=0 if show_archived else 1) }}">{{ "View active" if show_archived else "View archived" }} →</a>
   </div>
   {% if entries %}
-    <div class="table-wrap"><table>
+    <p class="form-hint savings-scroll-hint">Scroll within the payment history to see all entries.</p>
+    <div class="table-wrap savings-history-scroll" role="region" aria-label="Savings payment history" tabindex="0"><table>
       <thead><tr><th>Member</th><th>Date</th><th>Amount</th><th>Note</th><th>Status / review</th><th>Action</th></tr></thead>
       <tbody>{% for entry in entries %}
         <tr>

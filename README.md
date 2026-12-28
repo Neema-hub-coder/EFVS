@@ -24,6 +24,8 @@ The database and generated session key are stored in the `instance/` folder. Kee
 
 - Each member signs in and can submit a dated savings amount in whole RWF.
 - After signing in, members see a welcome page and must choose **Continue to your workspace** before using the company pages.
+- The **About us** page describes EFVS's monthly saving purpose and shared vision of starting future businesses to develop members, families, and the community.
+- **Our goals**, shown below Members, is a shared list of future projects and businesses with target dates and progress statuses. All members can view goals; only Fidelia can add, edit, or delete them.
 - The Overview shows approved savings, outside funds, and a combined account total calculated as approved savings plus active (non-archived) outside funds. Pending or rejected savings are not included.
 - Members sign in with their username. Visitors register with their name, email, and password and are taken directly to public-only access; returning visitors use the same email and password on the Register page. Visitor emails cannot be used on the member sign-in page. Member profiles, savings, debts, and internal activities remain restricted to signed-in members.
 - Only the designated approver can approve or restore savings payments, including their own. The reviewer is recorded with each approval decision. Any signed-in member can edit or archive a payment while it is pending, except the approver can only edit or archive their own pending payments. Approved payments cannot be edited or archived. Any signed-in member can permanently delete an archived payment.

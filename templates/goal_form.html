@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ "Add a goal" if is_new else "Edit goal" }} · EFVS Limited Company{% endblock %}
+{% block content %}
+<section class="auth-card wide-card">
+  <p class="eyebrow">SHARED PLANS</p>
+  <h1>{{ "Add a goal" if is_new else "Edit goal" }}</h1>
+  <p class="muted">Set a clear outcome and target date. You can update its progress as the plan develops.</p>
+  {% if is_new %}<p class="form-hint">After saving, return to Our goals to find the Edit and Delete options on the goal card.</p>{% endif %}
+  <form method="post" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Goal title
+      <input name="title" maxlength="160" value="{{ values.get('title', '') }}" placeholder="e.g. Launch our first business" required>
+    </label>
+    <label>Details <span class="field-help">Optional</span>
+      <textarea name="description" rows="4" maxlength="1000" placeholder="Describe what we want to achieve and any important steps.">{{ values.get('description', '') }}</textarea>
+    </label>
+    <div class="form-row">
+      <label class="grow">Target date
+        <input type="date" name="target_date" value="{{ values.get('target_date', '') }}" required>
+      </label>
+      <label class="grow">Progress
+        <select name="status" required>
+          {% for status, label in goal_statuses %}
+            <option value="{{ status }}" {% if values.get('status') == status %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <div class="record-actions">
+      <button class="button button-primary" type="submit">{{ "Save goal" if is_new else "Save changes" }}</button>
+      <a class="button button-muted" href="{{ url_for('goals_page') }}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

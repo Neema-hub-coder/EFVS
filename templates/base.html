@@ -17,7 +17,9 @@
       </a>
       {% if current_member and not welcome_page %}
         <nav class="main-nav" aria-label="Main navigation">
+          <a href="{{ url_for('about_us') }}">About us</a>
           <a href="{{ url_for('members_page') }}">Members</a>
+          <a href="{{ url_for('goals_page') }}">Our goals</a>
           <a href="{{ url_for('index') }}">Overview</a>
           <a href="{{ url_for('savings_page') }}">Savings</a>
           <a href="{{ url_for('outside_funds_page') }}">Outside funds</a>

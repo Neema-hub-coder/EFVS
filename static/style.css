@@ -83,10 +83,19 @@ h2 { margin-bottom: 0; font-size: 19px; letter-spacing: -.4px; }
 .stat-card .stat-word { font-size: 18px; }
 .stat-card small { color: #919b95; font-size: 10px; }
 .content-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+.about-hero { display: grid; grid-template-columns: 1.15fr .85fr; align-items: center; gap: 28px; padding: 28px; }
+.about-hero p:not(.eyebrow) { color: #66746d; font-size: 13px; line-height: 1.8; }
+.about-hero img { display: block; width: 100%; border-radius: 12px; }
+.about-card p, .about-card li { color: #66746d; font-size: 12px; line-height: 1.8; }
+.about-card p:last-child, .about-card ul:last-child { margin-bottom: 0; }
+.about-card ul { padding-left: 20px; }
 .panel { margin-bottom: 18px; padding: 22px 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 19px; }
 .section-heading a { font-size: 11px; font-weight: 600; white-space: nowrap; }
 .table-wrap { width: 100%; overflow-x: auto; }
+.savings-scroll-hint { margin: -8px 0 10px; }
+.savings-history-scroll { max-height: min(60vh, 560px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.savings-history-scroll thead { position: sticky; top: 0; z-index: 1; background: var(--paper); }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th { padding: 0 12px 12px 0; color: #89958e; font-size: 9px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; white-space: nowrap; }
 td { padding: 12px 12px 12px 0; border-top: 1px solid #eef1ee; color: #394a43; font-size: 11px; vertical-align: top; }
@@ -211,6 +220,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--green); }
   .page { padding-top: 28px; }
   .app-layout:not(.public-layout) .page { padding-top: 18px; }
   .content-grid { grid-template-columns: 1fr; gap: 0; }
+  .about-hero { grid-template-columns: 1fr; gap: 18px; padding: 20px; }
   .member-grid { grid-template-columns: 1fr; }
   .debt-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-grid { grid-template-columns: 1fr; gap: 10px; }

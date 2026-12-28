@@ -126,7 +126,9 @@ class CooperativeAppTests(unittest.TestCase):
         self.assertNotIn(b"APPROVER", dashboard.data)
         self.assertNotIn(b"RECORD MANAGER", dashboard.data)
         nav_order = [
+            dashboard.data.index(b'href="/about">About us'),
             dashboard.data.index(b'href="/members">Members'),
+            dashboard.data.index(b'href="/goals">Our goals'),
             dashboard.data.index(b'href="/">Overview'),
             dashboard.data.index(b'href="/savings">Savings'),
             dashboard.data.index(b'href="/outside-funds">Outside funds'),
@@ -135,6 +137,110 @@ class CooperativeAppTests(unittest.TestCase):
         ]
         self.assertEqual(nav_order, sorted(nav_order))
         self.assertIn(b'data-history-back', dashboard.data)
+
+    def test_only_fidelia_can_manage_goals_and_all_members_can_view_them(self):
+        goal_data = {
+            "title": "Explore a community grocery business",
+            "description": "Research costs and local demand.",
+            "target_date": "2027-06-30",
+            "status": "PLANNED",
+        }
+        self._login("vainqueur", "long-password-two")
+        member_page = self.client.get("/goals")
+        self.assertIn(b"Our goals", member_page.data)
+        self.assertNotIn(b"Add a goal", member_page.data)
+        forbidden_add = self.client.post(
+            "/goals/add",
+            data={"csrf_token": self._csrf(), **goal_data},
+        )
+        self.assertEqual(forbidden_add.status_code, 403)
+
+        self._login("fidelia", "long-password-one")
+        manager_page = self.client.get("/goals")
+        self.assertIn(b"Add a goal", manager_page.data)
+        self.assertIn(b"use Edit or Delete on its card here", manager_page.data)
+        self.assertIn(b"After saving, return to Our goals", self.client.get("/goals/add").data)
+        created = self.client.post(
+            "/goals/add",
+            data={"csrf_token": self._csrf(), **goal_data},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Explore a community grocery business", created.data)
+        self.assertIn(b"Research costs and local demand.", created.data)
+        self.assertIn(b"Target date: 2027-06-30", created.data)
+
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                goal_id = connection.execute(
+                    "SELECT id FROM goals WHERE title = ?",
+                    (goal_data["title"],),
+                ).fetchone()[0]
+            finally:
+                connection.close()
+
+        self._login("elisa", "long-password-three")
+        member_page = self.client.get("/goals")
+        self.assertIn(b"Explore a community grocery business", member_page.data)
+        self.assertNotIn(f"/goals/{goal_id}/edit".encode(), member_page.data)
+        forbidden_edit = self.client.post(
+            f"/goals/{goal_id}/edit",
+            data={"csrf_token": self._csrf(), **goal_data, "status": "COMPLETED"},
+        )
+        forbidden_delete = self.client.post(
+            f"/goals/{goal_id}/delete",
+            data={"csrf_token": self._csrf()},
+        )
+        self.assertEqual(forbidden_edit.status_code, 403)
+        self.assertEqual(forbidden_delete.status_code, 403)
+
+        self._login("fidelia", "long-password-one")
+        edited = self.client.post(
+            f"/goals/{goal_id}/edit",
+            data={
+                "csrf_token": self._csrf(),
+                **goal_data,
+                "status": "IN_PROGRESS",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"In Progress", edited.data)
+        deleted = self.client.post(
+            f"/goals/{goal_id}/delete",
+            data={"csrf_token": self._csrf()},
+            follow_redirects=True,
+        )
+        self.assertIn(b"No goals have been recorded yet.", deleted.data)
+
+    def test_goal_requires_a_title_target_date_and_known_status(self):
+        self._login("fidelia", "long-password-one")
+        response = self.client.post(
+            "/goals/add",
+            data={
+                "csrf_token": self._csrf(),
+                "title": "",
+                "description": "",
+                "target_date": "not-a-date",
+                "status": "UNKNOWN",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Enter a goal title", response.data)
+        self.assertIn(b"Enter a valid target date.", response.data)
+        self.assertIn(b"Choose a valid goal status.", response.data)
+
+    def test_about_us_page_explains_efvs_savings_and_future_community_goal(self):
+        self.assertEqual(self.client.get("/about").headers["Location"], "/login")
+        self._login("fidelia", "long-password-one")
+        response = self.client.get("/about")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"three members saving together every month", response.data)
+        self.assertIn(b"start different businesses", response.data)
+        self.assertIn(b"support our families", response.data)
+        self.assertIn(b"community", response.data)
+        self.assertIn(b"welcome-team.svg", response.data)
 
     def test_login_requires_continue_from_welcome_before_workspace_access(self):
         response = self.client.post(
@@ -934,6 +1040,8 @@ class CooperativeAppTests(unittest.TestCase):
         self._record_savings()
         self._login("elisa", "long-password-three")
         member_savings_page = self.client.get("/savings")
+        self.assertIn(b'class="table-wrap savings-history-scroll"', member_savings_page.data)
+        self.assertIn(b"Scroll within the payment history to see all entries.", member_savings_page.data)
         self.assertIn(b'href="/savings/1/edit"', member_savings_page.data)
         self.assertIn(b">Archive</button>", member_savings_page.data)
         self._login("vainqueur", "long-password-two")

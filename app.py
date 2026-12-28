@@ -73,6 +73,17 @@ CREATE TABLE IF NOT EXISTS activities (
     deleted_by INTEGER REFERENCES members(id)
 );
 
+CREATE TABLE IF NOT EXISTS goals (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    target_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PLANNED'
+        CHECK (status IN ('PLANNED', 'IN_PROGRESS', 'COMPLETED')),
+    created_by INTEGER REFERENCES members(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS activity_members (
     activity_id INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
     member_id INTEGER NOT NULL REFERENCES members(id),
@@ -117,6 +128,11 @@ CREATE TABLE IF NOT EXISTS debt_repayments (
 """
 
 USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9_.-]{3,30}$")
+GOAL_STATUSES = (
+    ("PLANNED", "Planned"),
+    ("IN_PROGRESS", "In progress"),
+    ("COMPLETED", "Completed"),
+)
 EMAIL_PATTERN = re.compile(
     r"(?=.{1,254}$)(?=.{1,64}@)"
     r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
@@ -424,6 +440,24 @@ def create_app(test_config=None):
             errors.append("Notes must be 1,000 characters or fewer.")
         return values, errors
 
+    def validate_goal_form():
+        values = {
+            "title": request.form.get("title", "").strip(),
+            "description": request.form.get("description", "").strip(),
+            "target_date": request.form.get("target_date", "").strip(),
+            "status": request.form.get("status", ""),
+        }
+        errors = []
+        if not values["title"] or len(values["title"]) > 160:
+            errors.append("Enter a goal title of 160 characters or fewer.")
+        if len(values["description"]) > 1000:
+            errors.append("Goal details must be 1,000 characters or fewer.")
+        if not parse_date(values["target_date"]):
+            errors.append("Enter a valid target date.")
+        if values["status"] not in {status for status, _label in GOAL_STATUSES}:
+            errors.append("Choose a valid goal status.")
+        return values, errors
+
     @app.template_filter("rwf")
     def format_rwf(value):
         return f"{value:,.0f} RWF"
@@ -476,6 +510,11 @@ def create_app(test_config=None):
             savings=savings,
             activities=activities,
         )
+
+    @app.get("/about")
+    @login_required
+    def about_us():
+        return render_template("about.html")
 
     @app.route("/setup", methods=("GET", "POST"))
     def setup():
@@ -1182,6 +1221,116 @@ def create_app(test_config=None):
             session.clear()
         flash(f"{member['display_name']} and their linked records were permanently removed.", "success")
         return redirect(url_for("members_page"))
+
+    @app.get("/goals")
+    @login_required
+    def goals_page():
+        goals = get_db().execute(
+            """
+            SELECT id, title, description, target_date, status
+            FROM goals
+            ORDER BY CASE status
+                WHEN 'PLANNED' THEN 0
+                WHEN 'IN_PROGRESS' THEN 1
+                ELSE 2
+            END, target_date, id DESC
+            """
+        ).fetchall()
+        return render_template("goals.html", goals=goals)
+
+    @app.route("/goals/add", methods=("GET", "POST"))
+    @login_required
+    @record_manager_required
+    def add_goal():
+        if request.method == "POST":
+            values, errors = validate_goal_form()
+            if errors:
+                for error in errors:
+                    flash(error, "error")
+            else:
+                with get_db() as db:
+                    db.execute(
+                        """
+                        INSERT INTO goals
+                            (title, description, target_date, status, created_by, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            values["title"],
+                            values["description"],
+                            parse_date(values["target_date"]),
+                            values["status"],
+                            g.member["id"],
+                            datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        ),
+                    )
+                flash("Goal added.", "success")
+                return redirect(url_for("goals_page"))
+        else:
+            values = {
+                "title": "",
+                "description": "",
+                "target_date": "",
+                "status": "PLANNED",
+            }
+        return render_template(
+            "goal_form.html",
+            values=values,
+            is_new=True,
+            goal_statuses=GOAL_STATUSES,
+        )
+
+    @app.route("/goals/<int:goal_id>/edit", methods=("GET", "POST"))
+    @login_required
+    @record_manager_required
+    def edit_goal(goal_id):
+        db = get_db()
+        goal = db.execute("SELECT * FROM goals WHERE id = ?", (goal_id,)).fetchone()
+        if goal is None:
+            abort(404)
+        if request.method == "POST":
+            values, errors = validate_goal_form()
+            if errors:
+                for error in errors:
+                    flash(error, "error")
+                form_values = values
+            else:
+                with db:
+                    db.execute(
+                        """
+                        UPDATE goals
+                        SET title = ?, description = ?, target_date = ?, status = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            values["title"],
+                            values["description"],
+                            parse_date(values["target_date"]),
+                            values["status"],
+                            goal_id,
+                        ),
+                    )
+                flash("Goal updated.", "success")
+                return redirect(url_for("goals_page"))
+        else:
+            form_values = dict(goal)
+        return render_template(
+            "goal_form.html",
+            values=form_values,
+            is_new=False,
+            goal_statuses=GOAL_STATUSES,
+        )
+
+    @app.post("/goals/<int:goal_id>/delete")
+    @login_required
+    @record_manager_required
+    def delete_goal(goal_id):
+        with get_db() as db:
+            result = db.execute("DELETE FROM goals WHERE id = ?", (goal_id,))
+        if result.rowcount != 1:
+            abort(404)
+        flash("Goal deleted.", "success")
+        return redirect(url_for("goals_page"))
 
     @app.route("/activities", methods=("GET", "POST"))
     @login_required

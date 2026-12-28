@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}About us · EFVS Limited Company{% endblock %}
+{% block content %}
+<section class="panel about-hero">
+  <div>
+    <p class="eyebrow">OUR STORY &amp; PURPOSE</p>
+    <h1>Building a shared future, one contribution at a time</h1>
+    <p>EFVS Limited Company is a group of three members saving together every month. We are creating a strong foundation so that, in the future, we can start different businesses and grow together.</p>
+    <p>Our goal is bigger than saving money. We want our shared effort to help us develop ourselves, support our families, and contribute to the wellbeing of our community.</p>
+  </div>
+  <img src="{{ url_for('static', filename='welcome-team.svg') }}" alt="Three teammates planning together around a table, with a growing chart.">
+</section>
+
+<section class="content-grid">
+  <article class="panel about-card">
+    <p class="eyebrow">WHY WE SAVE</p>
+    <h2>Small, regular steps toward opportunity</h2>
+    <p>Monthly contributions help us build capital over time. By recording each payment and reviewing it together, we can keep a clear and trusted account of our progress.</p>
+  </article>
+  <article class="panel about-card">
+    <p class="eyebrow">OUR VISION</p>
+    <h2>Grow together and give back</h2>
+    <p>We aspire to develop ourselves, create opportunities for our families, and support positive growth in our community through businesses we may establish in the future.</p>
+  </article>
+</section>
+
+<section class="panel about-card">
+  <p class="eyebrow">HOW WE WORK</p>
+  <h2>Shared effort. Clear records. A long-term vision.</h2>
+  <ul>
+    <li>Contribute regularly and keep an accurate record of savings.</li>
+    <li>Review payments and decisions with accountability.</li>
+    <li>Record activities so our plans, responsibilities, and progress are visible to the members.</li>
+    <li>Work as a team toward future business opportunities and stronger families and communities.</li>
+  </ul>
+</section>
+{% endblock %}
