@@ -38,13 +38,24 @@
         <tr>
           <td>{{ fund['source'] }}</td><td>{{ fund['received_on'] }}</td><td>{{ fund['amount']|rwf }}</td><td>{{ fund['note'] or '—' }}</td><td>{{ fund['manager_name'] }}</td>
           <td>
-            {% if can_manage_records %}
+            {% if current_member['is_approver'] %}
               <div class="record-actions">
                 {% if not show_archived %}<a class="button button-small" href="{{ url_for('edit_outside_fund', fund_id=fund['id']) }}">Edit</a>{% endif %}
-                <form method="post" action="{{ url_for('restore_outside_fund' if show_archived else 'archive_outside_fund', fund_id=fund['id']) }}">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                  <button class="button button-small {{ 'button-muted' if not show_archived else '' }}" type="submit">{{ "Restore" if show_archived else "Archive" }}</button>
-                </form>
+                {% if show_archived %}
+                  <form method="post" action="{{ url_for('restore_outside_fund', fund_id=fund['id']) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button class="button button-small" type="submit">Restore</button>
+                  </form>
+                  <form method="post" action="{{ url_for('delete_archived_outside_fund', fund_id=fund['id']) }}" onsubmit="return confirm('Permanently delete this archived outside-fund entry? This cannot be undone.');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button class="button button-small button-muted" type="submit">Delete</button>
+                  </form>
+                {% else %}
+                  <form method="post" action="{{ url_for('archive_outside_fund', fund_id=fund['id']) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button class="button button-small button-muted" type="submit">Archive</button>
+                  </form>
+                {% endif %}
               </div>
             {% endif %}
           </td>

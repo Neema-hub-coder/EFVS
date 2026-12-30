@@ -1,3 +1,4 @@
+import io
 import tempfile
 import sqlite3
 import unittest
@@ -13,6 +14,7 @@ class CooperativeAppTests(unittest.TestCase):
             {
                 "TESTING": True,
                 "DATABASE": str(Path(self.temporary_directory.name) / "test.sqlite3"),
+                "TREND_UPLOAD_FOLDER": str(Path(self.temporary_directory.name) / "trends"),
                 "SECRET_KEY": "test-key",
             }
         )
@@ -129,6 +131,7 @@ class CooperativeAppTests(unittest.TestCase):
             dashboard.data.index(b'href="/about">About us'),
             dashboard.data.index(b'href="/members">Members'),
             dashboard.data.index(b'href="/goals">Our goals'),
+            dashboard.data.index(b'href="/trends">Trends'),
             dashboard.data.index(b'href="/">Overview'),
             dashboard.data.index(b'href="/savings">Savings'),
             dashboard.data.index(b'href="/outside-funds">Outside funds'),
@@ -574,6 +577,22 @@ class CooperativeAppTests(unittest.TestCase):
             finally:
                 connection.close()
 
+        png = bytes.fromhex(
+            "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+            "0000000b49444154789c636000020000050001a5f645400000000049454e44ae426082"
+        )
+        photo_only = self.client.post(
+            "/trends",
+            data={
+                "csrf_token": self._csrf(),
+                "content": "",
+                "photo": (io.BytesIO(png), "update.png", "image/png"),
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Your trend was posted.", photo_only.data)
+        self.assertIn(b"Latest trends", photo_only.data)
+
     def test_fidelia_can_remove_pending_visitor_but_not_active_visitor(self):
         with self.app.app_context():
             from flask import current_app
@@ -966,7 +985,7 @@ class CooperativeAppTests(unittest.TestCase):
             finally:
                 connection.close()
 
-    def test_fidelia_can_edit_profile_and_inactive_member_cannot_sign_in(self):
+    def test_fidelia_cannot_edit_other_profiles_and_inactive_member_cannot_sign_in(self):
         self._login("fidelia", "long-password-one")
         self.client.post(
             "/members/add",
@@ -997,34 +1016,37 @@ class CooperativeAppTests(unittest.TestCase):
                 connection.close()
 
         self._login("fidelia", "long-password-one")
-        edit_form = self.client.get(f"/members/{new_member_id}/edit")
-        self.assertEqual(edit_form.status_code, 200)
-        self.assertNotIn(b'name="username"', edit_form.data)
-        self.assertNotIn(b'name="password"', edit_form.data)
+        directory = self.client.get("/members")
+        self.assertNotIn(f'href="/members/{new_member_id}/edit"'.encode(), directory.data)
+        self.assertEqual(self.client.get(f"/members/{new_member_id}/edit").status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                f"/members/{new_member_id}/edit",
+                data={
+                    "csrf_token": self._csrf(),
+                    "display_name": "Unauthorized Name Change",
+                },
+            ).status_code,
+            403,
+        )
+        self.assertEqual(self.client.get("/profile").status_code, 200)
         self._login("newtreasurer", "new-member-password")
         self.assertIn(b"New Treasurer", self.client.get("/members").data)
-        self._login("fidelia", "long-password-one")
-        response = self.client.post(
-            f"/members/{new_member_id}/edit",
-            data={
-                "csrf_token": self._csrf(),
-                "display_name": "Inactive Treasurer",
-                "phone": "0788123456",
-                "email": "inactive@example.test",
-                "location": "Huye",
-                "position": "Treasurer",
-                "is_active": "0",
-            },
-            follow_redirects=True,
+        self.client.post(
+            "/logout",
+            data={"csrf_token": self._csrf()},
         )
-        self.assertIn(b"Inactive Treasurer", response.data)
-        self.assertIn(b"Inactive", response.data)
         with self.app.app_context():
             from flask import current_app
             import sqlite3
 
             connection = sqlite3.connect(current_app.config["DATABASE"])
             try:
+                connection.execute(
+                    "UPDATE members SET is_active = 0 WHERE id = ?",
+                    (new_member_id,),
+                )
+                connection.commit()
                 updated_credentials = connection.execute(
                     "SELECT username, password_hash FROM members WHERE id = ?",
                     (new_member_id,),
@@ -1035,6 +1057,107 @@ class CooperativeAppTests(unittest.TestCase):
 
         response = self._login("newtreasurer", "new-member-password")
         self.assertIn(b"This account is inactive", response.data)
+
+    def test_each_member_can_edit_only_their_own_profile(self):
+        self._login("elisa", "long-password-three")
+        directory = self.client.get("/members")
+        self.assertIn(b'href="/profile">Edit my profile', directory.data)
+        self.assertNotIn(
+            f'href="/members/{self.member_ids["fidelia"]}/edit'.encode(),
+            directory.data,
+        )
+        self.assertEqual(self.client.get("/profile").status_code, 200)
+        self.assertEqual(
+            self.client.get(f"/members/{self.member_ids['fidelia']}/edit").status_code,
+            403,
+        )
+
+        updated = self.client.post(
+            "/profile",
+            data={
+                "csrf_token": self._csrf(),
+                "display_name": "NIYOMUGABO Elisa Updated",
+                "phone": "0788000111",
+                "email": "elisa.updated@example.test",
+                "location": "Musanze",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Your profile was updated.", updated.data)
+        self.assertIn(b"NIYOMUGABO Elisa Updated", updated.data)
+        self.assertIn(b"elisa.updated@example.test", updated.data)
+
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                updated_member = connection.execute(
+                    """
+                    SELECT username, display_name, phone, email, location,
+                        is_approver, is_record_manager, is_active
+                    FROM members WHERE id = ?
+                    """,
+                    (self.member_ids["elisa"],),
+                ).fetchone()
+            finally:
+                connection.close()
+        self.assertEqual(
+            updated_member,
+            (
+                "elisa",
+                "NIYOMUGABO Elisa Updated",
+                "0788000111",
+                "elisa.updated@example.test",
+                "Musanze",
+                0,
+                0,
+                1,
+            ),
+        )
+
+        self._login("vainqueur", "long-password-two")
+        self.assertIn(
+            b'href="/profile">Edit my profile',
+            self.client.get("/members").data,
+        )
+        approver_update = self.client.post(
+            "/profile",
+            data={
+                "csrf_token": self._csrf(),
+                "display_name": "IGIRANEZA Vainqueur",
+                "phone": "0788000222",
+                "email": "vainqueur@example.test",
+                "location": "Kigali",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Your profile was updated.", approver_update.data)
+
+        self._login("fidelia", "long-password-one")
+        fidelia_id = self.member_ids["fidelia"]
+        vainqueur_id = self.member_ids["vainqueur"]
+        manager_page = self.client.get("/members")
+        self.assertIn(b'href="/profile">Edit my profile', manager_page.data)
+        self.assertNotIn(f'href="/members/{vainqueur_id}/edit"'.encode(), manager_page.data)
+        self.assertNotIn(f'href="/members/{self.member_ids["elisa"]}/edit"'.encode(), manager_page.data)
+        self.assertEqual(self.client.get(f"/members/{vainqueur_id}/edit").status_code, 403)
+        manager_update = self.client.post(
+            "/profile",
+            data={
+                "csrf_token": self._csrf(),
+                "display_name": "UFITINEMA Fidelia",
+                "phone": "0788000333",
+                "email": "fidelia@example.test",
+                "location": "Huye",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Your profile was updated.", manager_update.data)
+        self.assertEqual(
+            self.client.get(f"/members/{fidelia_id}/edit").headers["Location"],
+            "/profile",
+        )
 
     def test_record_manager_role_is_reserved_for_fidelia_but_all_can_edit_pending_savings(self):
         self._record_savings()
@@ -1214,6 +1337,320 @@ class CooperativeAppTests(unittest.TestCase):
         self.assertIn(b"Reviewed business ideas", response.data)
         self.assertIn(b"UFITINEMA Fidelia, NIYOMUGABO Elisa", response.data)
         self.assertIn(b"Research local demand next.", response.data)
+
+    def test_members_can_share_and_manage_their_own_trends_with_private_photos(self):
+        self.assertEqual(self.client.get("/trends").headers["Location"], "/login")
+        self._login("elisa", "long-password-three")
+        self.assertIn(b"Share a trend", self.client.get("/trends").data)
+        png = bytes.fromhex(
+            "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+            "0000000b49444154789c636000020000050001a5f645400000000049454e44ae426082"
+        )
+        posted = self.client.post(
+            "/trends",
+            data={
+                "csrf_token": self._csrf(),
+                "content": "A local business opportunity is worth researching.",
+                "photo": (io.BytesIO(png), "opportunity.png", "image/png"),
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Your trend was posted.", posted.data)
+        self.assertIn(b"A local business opportunity is worth researching.", posted.data)
+        self.assertIn(b'href="/trends/1/edit">Edit', posted.data)
+
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                trend_id, filename = connection.execute(
+                    "SELECT id, photo_filename FROM trends"
+                ).fetchone()
+            finally:
+                connection.close()
+
+        photo = self.client.get(f"/trends/photos/{filename}")
+        self.assertEqual(photo.status_code, 200)
+        self.assertTrue(photo.content_type.startswith("image/png"))
+        self.assertIn("private", photo.headers["Cache-Control"])
+        photo.close()
+
+        self._login("vainqueur", "long-password-two")
+        other_member_view = self.client.get("/trends")
+        self.assertIn(b"A local business opportunity is worth researching.", other_member_view.data)
+        self.assertIn(b"Shared by NIYOMUGABO Elisa", other_member_view.data)
+        self.assertIn(b'class="activity-list trend-feed"', other_member_view.data)
+        self.assertIn(b'aria-label="Trends feed"', other_member_view.data)
+        self.assertNotIn(f"/trends/{trend_id}/edit".encode(), other_member_view.data)
+        self.assertEqual(self.client.get(f"/trends/{trend_id}/edit").status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                f"/trends/{trend_id}/delete",
+                data={"csrf_token": self._csrf()},
+            ).status_code,
+            403,
+        )
+
+        self._login("elisa", "long-password-three")
+        edited = self.client.post(
+            f"/trends/{trend_id}/edit",
+            data={"csrf_token": self._csrf(), "content": "Updated opportunity details."},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Your trend was updated.", edited.data)
+        self.assertIn(b"Updated opportunity details.", edited.data)
+        self.assertIn(filename.encode(), edited.data)
+
+        deleted = self.client.post(
+            f"/trends/{trend_id}/delete",
+            data={"csrf_token": self._csrf()},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Your trend was deleted.", deleted.data)
+        self.assertIn(b"No trends have been shared yet.", deleted.data)
+        self.assertEqual(self.client.get(f"/trends/photos/{filename}").status_code, 404)
+
+    def test_trends_reject_empty_posts_and_non_image_uploads(self):
+        self._login("fidelia", "long-password-one")
+        empty_post = self.client.post(
+            "/trends",
+            data={"csrf_token": self._csrf(), "content": "  "},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Write a message or attach a photo or file before posting.", empty_post.data)
+
+        invalid_photo = self.client.post(
+            "/trends",
+            data={
+                "csrf_token": self._csrf(),
+                "content": "",
+                "photo": (io.BytesIO(b"<svg></svg>"), "graphic.svg", "image/svg+xml"),
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Choose a valid JPEG, PNG, GIF, or WebP photo.", invalid_photo.data)
+        self.assertIn(b"Write a message or attach a photo or file before posting.", invalid_photo.data)
+
+        oversized_photo = self.client.post(
+            "/trends",
+            data={
+                "csrf_token": self._csrf(),
+                "content": "Oversized upload",
+                "photo": (
+                    io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"x" * (25 * 1024 * 1024)),
+                    "large.png",
+                    "image/png",
+                ),
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"A Trends photo must be 25 MB or smaller.", oversized_photo.data)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                self.assertEqual(
+                    connection.execute("SELECT COUNT(*) FROM trends").fetchone()[0],
+                    0,
+                )
+            finally:
+                connection.close()
+
+    def test_members_can_share_and_read_files_in_trends(self):
+        self._login("elisa", "long-password-three")
+        pdf_contents = b"%PDF-1.4\nEFVS reading material\n%%EOF"
+        posted = self.client.post(
+            "/trends",
+            data={
+                "csrf_token": self._csrf(),
+                "content": "Useful reading for our next project.",
+                "document": (io.BytesIO(pdf_contents), "research paper.pdf", "application/pdf"),
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Your trend was posted.", posted.data)
+        self.assertIn(b"Read or download: research_paper.pdf", posted.data)
+
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                trend_id, filename = connection.execute(
+                    "SELECT id, document_filename FROM trends"
+                ).fetchone()
+            finally:
+                connection.close()
+            stored_file = Path(current_app.config["TREND_UPLOAD_FOLDER"]) / filename
+
+        download = self.client.get(f"/trends/{trend_id}/file")
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(download.mimetype, "application/pdf")
+        self.assertIn("inline", download.headers["Content-Disposition"])
+        self.assertIn(b"research_paper.pdf", download.headers["Content-Disposition"].encode())
+        self.assertEqual(download.data, pdf_contents)
+        download.close()
+
+        self._login("vainqueur", "long-password-two")
+        shared_post = self.client.get("/trends")
+        self.assertIn(b"Read or download: research_paper.pdf", shared_post.data)
+        shared_download = self.client.get(f"/trends/{trend_id}/file")
+        self.assertEqual(shared_download.status_code, 200)
+        shared_download.close()
+        self.client.post("/logout", data={"csrf_token": self._csrf()})
+        self.assertEqual(
+            self.client.get(f"/trends/{trend_id}/file").headers["Location"],
+            "/login",
+        )
+
+        self._login("elisa", "long-password-three")
+        replaced_contents = b"Updated notes for members."
+        edited = self.client.post(
+            f"/trends/{trend_id}/edit",
+            data={
+                "csrf_token": self._csrf(),
+                "content": "Updated project reading.",
+                "document": (io.BytesIO(replaced_contents), "notes.txt", "text/plain"),
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Your trend was updated.", edited.data)
+        self.assertIn(b"Read or download: notes.txt", edited.data)
+        self.assertFalse(stored_file.exists())
+        replaced = self.client.get(f"/trends/{trend_id}/file")
+        self.assertEqual(replaced.data, replaced_contents)
+        replaced.close()
+
+        removed = self.client.post(
+            f"/trends/{trend_id}/edit",
+            data={
+                "csrf_token": self._csrf(),
+                "content": "The reading is complete.",
+                "remove_document": "1",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Your trend was updated.", removed.data)
+        self.assertNotIn(b"Read or download:", removed.data)
+        self.assertEqual(self.client.get(f"/trends/{trend_id}/file").status_code, 404)
+
+        self.client.post(
+            f"/trends/{trend_id}/edit",
+            data={
+                "csrf_token": self._csrf(),
+                "content": "One last paper.",
+                "document": (io.BytesIO(pdf_contents), "paper.pdf", "application/pdf"),
+            },
+        )
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                latest_filename = connection.execute(
+                    "SELECT document_filename FROM trends WHERE id = ?", (trend_id,)
+                ).fetchone()[0]
+            finally:
+                connection.close()
+            latest_file = Path(current_app.config["TREND_UPLOAD_FOLDER"]) / latest_filename
+
+        deleted = self.client.post(
+            f"/trends/{trend_id}/delete",
+            data={"csrf_token": self._csrf()},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Your trend was deleted.", deleted.data)
+        self.assertFalse(latest_file.exists())
+
+    def test_existing_trends_table_is_migrated_for_file_attachments(self):
+        database_path = Path(self.temporary_directory.name) / "existing.sqlite3"
+        connection = sqlite3.connect(database_path)
+        try:
+            connection.execute(
+                """
+                CREATE TABLE trends (
+                    id INTEGER PRIMARY KEY,
+                    member_id INTEGER NOT NULL,
+                    content TEXT NOT NULL DEFAULT '',
+                    photo_filename TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        create_app(
+            {
+                "TESTING": True,
+                "DATABASE": str(database_path),
+                "TREND_UPLOAD_FOLDER": str(Path(self.temporary_directory.name) / "existing-trends"),
+                "SECRET_KEY": "migration-test-key",
+            }
+        )
+        connection = sqlite3.connect(database_path)
+        try:
+            columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(trends)")
+            }
+        finally:
+            connection.close()
+        self.assertIn("document_filename", columns)
+        self.assertIn("document_name", columns)
+
+    def test_trends_reject_mismatched_and_unsupported_documents(self):
+        self._login("elisa", "long-password-three")
+        for filename, contents in (
+            ("paper.pdf", b"not a PDF"),
+            ("program.exe", b"MZ executable"),
+        ):
+            response = self.client.post(
+                "/trends",
+                data={
+                    "csrf_token": self._csrf(),
+                    "content": "Review this file",
+                    "document": (io.BytesIO(contents), filename),
+                },
+                follow_redirects=True,
+            )
+            expected = (
+                b"Choose a PDF, EPUB, DOCX, RTF, or TXT file."
+                if filename.endswith(".exe")
+                else b"The selected file does not match its file type."
+            )
+            self.assertIn(expected, response.data)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                self.assertEqual(
+                    connection.execute("SELECT COUNT(*) FROM trends").fetchone()[0],
+                    0,
+                )
+            finally:
+                connection.close()
+
+    def test_request_over_limit_redirects_with_a_clear_upload_message(self):
+        self._login("elisa", "long-password-three")
+        self.app.config["MAX_CONTENT_LENGTH"] = 1024
+        response = self.client.post(
+            "/trends",
+            data={
+                "csrf_token": self._csrf(),
+                "content": "A" * 2048,
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            b"An upload is too large. Trends photos and files can be up to 25 MB each.",
+            response.data,
+        )
 
     def test_only_fidelia_can_add_activities_and_every_member_can_view_them(self):
         activity_data = {
@@ -1591,19 +2028,13 @@ class CooperativeAppTests(unittest.TestCase):
         self.assertIn(b"0 RWF", self.client.get("/").data)
         self.assertIn(b"100,000 RWF", self.client.get("/").data)
 
-        self._login("vainqueur", "long-password-two")
         response = self.client.post(
             "/outside-funds/1/archive",
             data={"csrf_token": self._csrf()},
         )
-        self.assertEqual(response.status_code, 403)
-
-        self._login("fidelia", "long-password-one")
-        self.client.post(
-            "/outside-funds/1/archive",
-            data={"csrf_token": self._csrf()},
-        )
+        self.assertEqual(response.status_code, 302)
         self.assertIn(b"0 RWF", self.client.get("/outside-funds").data)
+        self.assertIn(b"Community supporter", self.client.get("/outside-funds?archived=1").data)
         self.client.post(
             "/outside-funds/1/restore",
             data={"csrf_token": self._csrf()},
@@ -1638,7 +2069,7 @@ class CooperativeAppTests(unittest.TestCase):
         self.assertIn(b"12,000 RWF", dashboard.data)
         self.assertIn(b"47,000 RWF", dashboard.data)
 
-    def test_only_fidelia_can_edit_outside_funds(self):
+    def test_only_approver_can_edit_archive_restore_and_delete_outside_funds(self):
         self._login("vainqueur", "long-password-two")
         self.client.post(
             "/outside-funds",
@@ -1650,6 +2081,13 @@ class CooperativeAppTests(unittest.TestCase):
                 "note": "Startup support",
             },
         )
+        self.assertEqual(self.client.get("/outside-funds/1/edit").status_code, 200)
+
+        self._login("fidelia", "long-password-one")
+        active_page = self.client.get("/outside-funds")
+        self.assertNotIn(b'href="/outside-funds/1/edit"', active_page.data)
+        self.assertNotIn(b'action="/outside-funds/1/archive"', active_page.data)
+        self.assertEqual(self.client.get("/outside-funds/1/edit").status_code, 403)
         response = self.client.post(
             "/outside-funds/1/edit",
             data={
@@ -1661,9 +2099,15 @@ class CooperativeAppTests(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                "/outside-funds/1/archive",
+                data={"csrf_token": self._csrf()},
+            ).status_code,
+            403,
+        )
 
-        self._login("fidelia", "long-password-one")
-        self.assertEqual(self.client.get("/outside-funds/1/edit").status_code, 200)
+        self._login("vainqueur", "long-password-two")
         response = self.client.post(
             "/outside-funds/1/edit",
             data={
@@ -1677,6 +2121,60 @@ class CooperativeAppTests(unittest.TestCase):
         )
         self.assertIn(b"Updated source", response.data)
         self.assertIn(b"120,000 RWF", response.data)
+        self.client.post(
+            "/outside-funds/1/archive",
+            data={"csrf_token": self._csrf()},
+        )
+
+        self._login("fidelia", "long-password-one")
+        archived_page = self.client.get("/outside-funds?archived=1")
+        self.assertNotIn(b'action="/outside-funds/1/restore"', archived_page.data)
+        self.assertNotIn(b'action="/outside-funds/1/delete"', archived_page.data)
+        self.assertEqual(
+            self.client.post(
+                "/outside-funds/1/restore",
+                data={"csrf_token": self._csrf()},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/outside-funds/1/delete",
+                data={"csrf_token": self._csrf()},
+            ).status_code,
+            403,
+        )
+
+        self._login("vainqueur", "long-password-two")
+        self.assertIn(b'action="/outside-funds/1/restore"', self.client.get("/outside-funds?archived=1").data)
+        self.assertIn(b'action="/outside-funds/1/delete"', self.client.get("/outside-funds?archived=1").data)
+        self.client.post(
+            "/outside-funds/1/restore",
+            data={"csrf_token": self._csrf()},
+        )
+        self.client.post(
+            "/outside-funds/1/archive",
+            data={"csrf_token": self._csrf()},
+        )
+        deleted = self.client.post(
+            "/outside-funds/1/delete",
+            data={"csrf_token": self._csrf()},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Archived outside-fund entry permanently deleted.", deleted.data)
+        self.assertNotIn(b"Updated source", deleted.data)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT id FROM outside_funds WHERE id = 1"
+                    ).fetchone()
+                )
+            finally:
+                connection.close()
 
     def test_posts_without_csrf_token_are_rejected(self):
         response = self.client.post(

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Edit my profile · EFVS Limited Company{% endblock %}
+{% block content %}
+<section class="auth-card wide-card">
+  <p class="eyebrow">MY PROFILE</p>
+  <h1>Edit my profile</h1>
+  <p class="muted">Update your name and contact information. Login credentials and account permissions cannot be changed here.</p>
+  <form method="post" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Full name
+      <input name="display_name" maxlength="80" value="{{ values['display_name'] }}" required>
+    </label>
+    <div class="form-row">
+      <label class="grow">Phone number <span class="field-help">Optional</span>
+        <input type="tel" name="phone" maxlength="40" value="{{ values['phone'] }}">
+      </label>
+      <label class="grow">Email <span class="field-help">Optional</span>
+        <input type="email" name="email" maxlength="254" value="{{ values['email'] }}">
+      </label>
+    </div>
+    <label>Location <span class="field-help">Optional</span>
+      <input name="location" maxlength="160" value="{{ values['location'] }}">
+    </label>
+    <div class="record-actions">
+      <button class="button button-primary" type="submit">Save my profile</button>
+      <a class="button button-muted" href="{{ url_for('members_page') }}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

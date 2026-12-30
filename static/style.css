@@ -142,6 +142,19 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--green); }
 .participants-line, .activity-notes { margin: 0; color: #738078; font-size: 11px; line-height: 1.6; }
 .participants-line strong { color: #4a5b52; }
 .activity-notes { margin-top: 8px; padding: 10px 12px; border-radius: 6px; background: #f7f8f6; white-space: pre-wrap; }
+.trend-post { padding: 18px 0; border-top: 1px solid #eef1ee; }
+.trend-post:first-child { padding-top: 0; border-top: 0; }
+.trend-feed { max-height: min(68vh, 680px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding-right: 8px; }
+.trend-feed:focus-visible { outline: 2px solid #69a18b; outline-offset: 3px; }
+.trend-content { margin: 12px 0 0; color: #53645b; font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.trend-photo { display: block; width: auto; max-width: min(100%, 680px); max-height: 520px; margin-top: 12px; border: 1px solid var(--line); border-radius: 9px; object-fit: contain; }
+.trend-edited { margin: 8px 0 0; color: #929c95; font-size: 10px; }
+.trend-document { margin: 12px 0 0; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.trend-document a { display: inline-flex; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: #f7f8f6; }
+.trend-post .record-actions { margin-top: 12px; }
+.field-label { margin: 0 0 8px; color: #45554d; font-size: 11px; font-weight: 600; }
+.edit-trend-photo { margin-top: 0; }
+.trend-remove-photo { width: fit-content; margin-top: 10px; }
 .record-action { margin-top: 12px; }
 .auth-card { width: min(420px, 100%); margin: 36px auto; padding: 31px; border: 1px solid var(--line); border-radius: 13px; background: var(--paper); }
 .wide-card { width: min(680px, 100%); margin-top: 4px; }

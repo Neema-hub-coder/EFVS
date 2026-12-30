@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Edit trend · EFVS Limited Company{% endblock %}
+{% block content %}
+<section class="auth-card wide-card">
+  <p class="eyebrow">SHARED IDEAS &amp; UPDATES</p>
+  <h1>Edit your trend</h1>
+  <p class="muted">Update the message or replace/remove its photo.</p>
+  <form method="post" class="stack-form" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Your update
+      <textarea name="content" rows="5" maxlength="3000" placeholder="Write an update for your fellow members.">{{ values.get('content', '') }}</textarea>
+    </label>
+    {% if post['photo_filename'] %}
+      <div>
+        <p class="field-label">Current photo</p>
+        <img class="trend-photo edit-trend-photo" src="{{ url_for('trend_photo_file', filename=post['photo_filename']) }}" alt="Current photo on your trend post">
+        <label class="check-row trend-remove-photo"><input type="checkbox" name="remove_photo" value="1"> Remove this photo</label>
+      </div>
+    {% endif %}
+    {% if post['document_filename'] %}
+      <div>
+        <p class="field-label">Current file</p>
+        <p class="trend-document"><a href="{{ url_for('trend_document_file', trend_id=post['id']) }}" target="_blank" rel="noopener">{{ post['document_name'] }}</a></p>
+        <label class="check-row trend-remove-photo"><input type="checkbox" name="remove_document" value="1"> Remove this file</label>
+      </div>
+    {% endif %}
+    <label>Replace with a photo <span class="field-help">Optional · JPEG, PNG, GIF, or WebP, up to 25 MB</span>
+      <input type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp">
+    </label>
+    <label>Replace with a book or document <span class="field-help">Optional · PDF, EPUB, DOCX, RTF, or TXT, up to 25 MB</span>
+      <input type="file" name="document" accept=".pdf,.epub,.docx,.rtf,.txt,application/pdf,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/rtf,text/plain">
+    </label>
+    <div class="record-actions">
+      <button class="button button-primary" type="submit">Save changes</button>
+      <a class="button button-muted" href="{{ url_for('trends_page') }}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

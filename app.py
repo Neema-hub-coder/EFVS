@@ -3,6 +3,7 @@ import os
 import re
 import secrets
 import sqlite3
+import zipfile
 from datetime import date, datetime, timezone
 from functools import wraps
 from pathlib import Path
@@ -15,10 +16,13 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_from_directory,
     session,
     url_for,
 )
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
 
 SCHEMA = """
@@ -117,6 +121,17 @@ CREATE TABLE IF NOT EXISTS debts (
     CHECK (repay_by >= received_on)
 );
 
+CREATE TABLE IF NOT EXISTS trends (
+    id INTEGER PRIMARY KEY,
+    member_id INTEGER NOT NULL REFERENCES members(id),
+    content TEXT NOT NULL DEFAULT '',
+    photo_filename TEXT,
+    document_filename TEXT,
+    document_name TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS debt_repayments (
     id INTEGER PRIMARY KEY,
     debt_id INTEGER NOT NULL REFERENCES debts(id),
@@ -138,6 +153,15 @@ EMAIL_PATTERN = re.compile(
     r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
     r"@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
 )
+TREND_PHOTO_MAX_BYTES = 25 * 1024 * 1024
+TREND_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024
+TREND_DOCUMENT_TYPES = {
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".epub": "application/epub+zip",
+    ".pdf": "application/pdf",
+    ".rtf": "application/rtf",
+    ".txt": "text/plain",
+}
 
 
 def _secret_key(instance_path: Path) -> str:
@@ -161,11 +185,14 @@ def create_app(test_config=None):
     app.config.from_mapping(
         DATABASE=str(Path(app.instance_path) / "cooperative.sqlite3"),
         SECRET_KEY=os.environ.get("SECRET_KEY") or _secret_key(Path(app.instance_path)),
+        MAX_CONTENT_LENGTH=TREND_PHOTO_MAX_BYTES + TREND_DOCUMENT_MAX_BYTES + 512 * 1024,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
+        TREND_UPLOAD_FOLDER=str(Path(app.instance_path) / "trends"),
     )
     if test_config:
         app.config.update(test_config)
+    Path(app.config["TREND_UPLOAD_FOLDER"]).mkdir(parents=True, exist_ok=True)
 
     def connect_db():
         connection = sqlite3.connect(app.config["DATABASE"])
@@ -236,6 +263,12 @@ def create_app(test_config=None):
                 connection.execute(
                     f"ALTER TABLE {table} ADD COLUMN deleted_by INTEGER REFERENCES members(id)"
                 )
+        trend_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(trends)")
+        }
+        for column in ("document_filename", "document_name"):
+            if column not in trend_columns:
+                connection.execute(f"ALTER TABLE trends ADD COLUMN {column} TEXT")
         connection.commit()
     finally:
         connection.close()
@@ -250,6 +283,14 @@ def create_app(test_config=None):
         connection = g.pop("db", None)
         if connection is not None:
             connection.close()
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def request_entity_too_large(_error):
+        flash(
+            "An upload is too large. Trends photos and files can be up to 25 MB each.",
+            "error",
+        )
+        return redirect(url_for("trends_page"))
 
     def setup_complete():
         return get_db().execute("SELECT EXISTS(SELECT 1 FROM members)").fetchone()[0]
@@ -335,6 +376,15 @@ def create_app(test_config=None):
 
         return wrapped
 
+    def approver_required(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            if not getattr(g, "member", None) or not g.member["is_approver"]:
+                abort(403)
+            return view(*args, **kwargs)
+
+        return wrapped
+
     def set_archived_record(
         table,
         record_id,
@@ -409,6 +459,26 @@ def create_app(test_config=None):
             errors.append("A replacement password must be at least 10 characters.")
         return values, errors
 
+    def validate_own_profile_form():
+        values = {
+            "display_name": request.form.get("display_name", "").strip(),
+            "phone": request.form.get("phone", "").strip(),
+            "email": request.form.get("email", "").strip(),
+            "location": request.form.get("location", "").strip(),
+        }
+        errors = []
+        if not values["display_name"] or len(values["display_name"]) > 80:
+            errors.append("Enter a name of 80 characters or fewer.")
+        if len(values["phone"]) > 40:
+            errors.append("Phone number must be 40 characters or fewer.")
+        if values["email"] and (
+            len(values["email"]) > 254 or not EMAIL_PATTERN.fullmatch(values["email"])
+        ):
+            errors.append("Enter a valid email address.")
+        if len(values["location"]) > 160:
+            errors.append("Location must be 160 characters or fewer.")
+        return values, errors
+
     def validate_debt_form():
         amount_text = request.form.get("amount", "").strip()
         try:
@@ -461,6 +531,90 @@ def create_app(test_config=None):
     @app.template_filter("rwf")
     def format_rwf(value):
         return f"{value:,.0f} RWF"
+
+    def trend_photo_upload():
+        upload = request.files.get("photo")
+        if upload is None or not upload.filename:
+            return None, None
+        extension = Path(upload.filename).suffix.lower()
+        upload.stream.seek(0, os.SEEK_END)
+        size = upload.stream.tell()
+        upload.stream.seek(0)
+        if size > TREND_PHOTO_MAX_BYTES:
+            return None, "A Trends photo must be 25 MB or smaller."
+        signatures = {
+            ".jpg": lambda header: header.startswith(b"\xff\xd8\xff"),
+            ".jpeg": lambda header: header.startswith(b"\xff\xd8\xff"),
+            ".png": lambda header: header.startswith(b"\x89PNG\r\n\x1a\n"),
+            ".gif": lambda header: header.startswith((b"GIF87a", b"GIF89a")),
+            ".webp": lambda header: len(header) >= 12
+                and header.startswith(b"RIFF")
+                and header[8:12] == b"WEBP",
+        }
+        signature_matches = signatures.get(extension)
+        header = upload.stream.read(12)
+        upload.stream.seek(0)
+        if signature_matches is None or not signature_matches(header):
+            return None, "Choose a valid JPEG, PNG, GIF, or WebP photo."
+        return (upload, extension), None
+
+    def trend_document_upload():
+        upload = request.files.get("document")
+        if upload is None or not upload.filename:
+            return None, None
+        extension = Path(upload.filename).suffix.lower()
+        if extension not in TREND_DOCUMENT_TYPES:
+            return None, "Choose a PDF, EPUB, DOCX, RTF, or TXT file."
+        upload.stream.seek(0, os.SEEK_END)
+        size = upload.stream.tell()
+        upload.stream.seek(0)
+        if size > TREND_DOCUMENT_MAX_BYTES:
+            return None, "A Trends file must be 25 MB or smaller."
+
+        header = upload.stream.read(12)
+        upload.stream.seek(0)
+        valid_file = False
+        if extension == ".pdf":
+            valid_file = header.startswith(b"%PDF-")
+        elif extension == ".rtf":
+            valid_file = header.startswith(b"{\\rtf")
+        elif extension == ".txt":
+            valid_file = bool(header) and b"\x00" not in header
+        else:
+            try:
+                with zipfile.ZipFile(upload.stream) as archive:
+                    names = set(archive.namelist())
+                    if extension == ".docx":
+                        valid_file = "word/document.xml" in names
+                    elif "mimetype" in names:
+                        info = archive.getinfo("mimetype")
+                        if info.file_size <= 64:
+                            valid_file = archive.read("mimetype") == b"application/epub+zip"
+            except (KeyError, OSError, zipfile.BadZipFile):
+                valid_file = False
+            finally:
+                upload.stream.seek(0)
+        if not valid_file:
+            return None, "The selected file does not match its file type."
+        safe_name = secure_filename(upload.filename) or f"shared-document{extension}"
+        return (upload, extension, safe_name), None
+
+    def save_trend_upload(upload, extension):
+        filename = f"{secrets.token_hex(16)}{extension}"
+        path = Path(app.config["TREND_UPLOAD_FOLDER"]) / filename
+        with path.open("xb") as image_file:
+            upload.save(image_file)
+        return filename
+
+    def remove_trend_upload(filename):
+        if not filename:
+            return True
+        try:
+            (Path(app.config["TREND_UPLOAD_FOLDER"]) / filename).unlink(missing_ok=True)
+        except OSError:
+            app.logger.exception("Could not remove Trends upload %s", filename)
+            return False
+        return True
 
     @app.route("/")
     def index():
@@ -1075,65 +1229,49 @@ def create_app(test_config=None):
 
     @app.route("/members/<int:member_id>/edit", methods=("GET", "POST"))
     @login_required
-    @record_manager_required
     def edit_member(member_id):
-        db = get_db()
-        member = db.execute(
-            """
-            SELECT id, display_name, username, phone, email, location, position,
-                is_active, is_approver, is_record_manager
-            FROM members WHERE id = ?
-            """,
-            (member_id,),
-        ).fetchone()
-        if member is None:
-            abort(404)
+        if member_id != g.member["id"]:
+            abort(403)
+        return redirect(url_for("edit_own_profile"))
 
+    @app.route("/profile", methods=("GET", "POST"))
+    @login_required
+    def edit_own_profile():
+        db = get_db()
+        member_id = g.member["id"]
         if request.method == "POST":
-            values, errors = validate_member_form(password_required=False)
-            if member["is_approver"] and values["is_active"] == "0":
-                errors.append(
-                    "The savings approver must remain active so payment approvals can continue."
-                )
-            if member["is_record_manager"] and values["is_active"] == "0":
-                errors.append(
-                    "Fidelia's record-manager account must remain active so member records can be managed."
-                )
+            values, errors = validate_own_profile_form()
             if errors:
                 for error in errors:
                     flash(error, "error")
-                values.update(
-                    id=member["id"],
-                    is_approver=member["is_approver"],
-                    is_record_manager=member["is_record_manager"],
-                )
-                return render_template("edit_member.html", member=values, is_new=False)
-
-            assignments = """
-                display_name = ?, phone = ?, email = ?, location = ?, position = ?,
-                is_active = ?
-            """
-            params = [
-                values["display_name"],
-                values["phone"],
-                values["email"],
-                values["location"],
-                values["position"],
-                int(values["is_active"]),
-            ]
-            if values["password"]:
-                assignments += ", password_hash = ?"
-                params.append(generate_password_hash(values["password"]))
-            params.append(member_id)
-            with db:
-                db.execute(
-                    f"UPDATE members SET {assignments} WHERE id = ?",
-                    params,
-                )
-            flash("Member profile updated.", "success")
-            return redirect(url_for("members_page"))
-
-        return render_template("edit_member.html", member=member, is_new=False)
+            else:
+                with db:
+                    result = db.execute(
+                        """
+                        UPDATE members
+                        SET display_name = ?, phone = ?, email = ?, location = ?
+                        WHERE id = ? AND registration_status = 'APPROVED' AND is_active = 1
+                        """,
+                        (
+                            values["display_name"],
+                            values["phone"],
+                            values["email"],
+                            values["location"],
+                            member_id,
+                        ),
+                    )
+                if result.rowcount != 1:
+                    abort(403)
+                flash("Your profile was updated.", "success")
+                return redirect(url_for("members_page"))
+        else:
+            values = {
+                "display_name": g.member["display_name"],
+                "phone": g.member["phone"],
+                "email": g.member["email"],
+                "location": g.member["location"],
+            }
+        return render_template("edit_own_profile.html", values=values)
 
     @app.post("/members/remove", defaults={"member_id": None})
     @app.post("/members/<int:member_id>/remove")
@@ -1158,8 +1296,21 @@ def create_app(test_config=None):
             abort(404)
 
         db = get_db()
+        trend_uploads = [
+            filename
+            for row in db.execute(
+                """
+                SELECT photo_filename, document_filename FROM trends
+                WHERE member_id = ?
+                """,
+                (member_id,),
+            )
+            for filename in (row["photo_filename"], row["document_filename"])
+            if filename
+        ]
         try:
             with db:
+                db.execute("DELETE FROM trends WHERE member_id = ?", (member_id,))
                 db.execute(
                     """
                     DELETE FROM savings
@@ -1217,9 +1368,22 @@ def create_app(test_config=None):
             flash("This member could not be removed because linked records remain.", "error")
             return redirect(url_for("members_page"))
 
+        uploads_removed = True
+        for filename in trend_uploads:
+            uploads_removed = remove_trend_upload(filename) and uploads_removed
         if member_id == g.member["id"]:
             session.clear()
-        flash(f"{member['display_name']} and their linked records were permanently removed.", "success")
+        if uploads_removed:
+            flash(
+                f"{member['display_name']} and their linked records were permanently removed.",
+                "success",
+            )
+        else:
+            flash(
+                f"{member['display_name']} and their linked records were removed, "
+                "but one or more Trends uploads could not be cleaned up.",
+                "error",
+            )
         return redirect(url_for("members_page"))
 
     @app.get("/goals")
@@ -1503,6 +1667,230 @@ def create_app(test_config=None):
             abort(404)
         flash("Activity permanently deleted.", "success")
         return redirect(url_for("activities_page"))
+
+    @app.route("/trends", methods=("GET", "POST"))
+    @login_required
+    def trends_page():
+        db = get_db()
+        if request.method == "POST":
+            content = request.form.get("content", "").strip()
+            photo, photo_error = trend_photo_upload()
+            document, document_error = trend_document_upload()
+            errors = []
+            if photo_error:
+                errors.append(photo_error)
+            if document_error:
+                errors.append(document_error)
+            if len(content) > 3000:
+                errors.append("A Trends post must be 3,000 characters or fewer.")
+            if not content and photo is None and document is None:
+                errors.append("Write a message or attach a photo or file before posting.")
+            if errors:
+                for error in errors:
+                    flash(error, "error")
+            else:
+                photo_filename = save_trend_upload(*photo[:2]) if photo else None
+                document_filename = save_trend_upload(*document[:2]) if document else None
+                now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                with db:
+                    db.execute(
+                        """
+                        INSERT INTO trends
+                            (member_id, content, photo_filename, document_filename,
+                                document_name, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            g.member["id"],
+                            content,
+                            photo_filename,
+                            document_filename,
+                            document[2] if document else None,
+                            now,
+                            now,
+                        ),
+                    )
+                flash("Your trend was posted.", "success")
+                return redirect(url_for("trends_page"))
+
+        posts = db.execute(
+            """
+            SELECT trends.*, members.display_name AS author_name
+            FROM trends
+            JOIN members ON members.id = trends.member_id
+            ORDER BY trends.created_at DESC, trends.id DESC
+            """
+        ).fetchall()
+        return render_template("trends.html", posts=posts)
+
+    @app.route("/trends/<int:trend_id>/edit", methods=("GET", "POST"))
+    @login_required
+    def edit_trend(trend_id):
+        db = get_db()
+        post = db.execute(
+            "SELECT * FROM trends WHERE id = ?", (trend_id,)
+        ).fetchone()
+        if post is None:
+            abort(404)
+        if post["member_id"] != g.member["id"]:
+            abort(403)
+
+        if request.method == "POST":
+            content = request.form.get("content", "").strip()
+            photo, photo_error = trend_photo_upload()
+            document, document_error = trend_document_upload()
+            remove_photo = request.form.get("remove_photo") == "1"
+            remove_document = request.form.get("remove_document") == "1"
+            errors = []
+            if photo_error:
+                errors.append(photo_error)
+            if document_error:
+                errors.append(document_error)
+            if len(content) > 3000:
+                errors.append("A Trends post must be 3,000 characters or fewer.")
+            if photo and remove_photo:
+                errors.append("Choose a replacement photo or remove the current photo, not both.")
+            if document and remove_document:
+                errors.append("Choose a replacement file or remove the current file, not both.")
+            if (
+                not content
+                and photo is None
+                and (remove_photo or not post["photo_filename"])
+                and document is None
+                and (remove_document or not post["document_filename"])
+            ):
+                errors.append("Write a message or attach a photo or file before saving.")
+            if errors:
+                for error in errors:
+                    flash(error, "error")
+                values = {"content": content}
+            else:
+                old_filename = post["photo_filename"]
+                old_document_filename = post["document_filename"]
+                new_filename = (
+                    save_trend_upload(*photo[:2])
+                    if photo
+                    else None if remove_photo
+                    else old_filename
+                )
+                new_document_filename = (
+                    save_trend_upload(*document[:2])
+                    if document
+                    else None if remove_document
+                    else old_document_filename
+                )
+                new_document_name = (
+                    document[2]
+                    if document
+                    else None if remove_document
+                    else post["document_name"]
+                )
+                with db:
+                    result = db.execute(
+                        """
+                        UPDATE trends
+                        SET content = ?, photo_filename = ?, document_filename = ?,
+                            document_name = ?, updated_at = ?
+                        WHERE id = ? AND member_id = ?
+                        """,
+                        (
+                            content,
+                            new_filename,
+                            new_document_filename,
+                            new_document_name,
+                            datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                            trend_id,
+                            g.member["id"],
+                        ),
+                    )
+                if result.rowcount != 1:
+                    abort(404)
+                photo_removed = (
+                        remove_trend_upload(old_filename)
+                    if old_filename and old_filename != new_filename
+                    else True
+                )
+                document_removed = (
+                    remove_trend_upload(old_document_filename)
+                    if old_document_filename and old_document_filename != new_document_filename
+                    else True
+                )
+                if photo_removed and document_removed:
+                    flash("Your trend was updated.", "success")
+                else:
+                    flash(
+                        "Your trend was updated, but one or more old uploads could not be cleaned up.",
+                        "error",
+                    )
+                return redirect(url_for("trends_page"))
+        else:
+            values = {"content": post["content"]}
+
+        return render_template("edit_trend.html", post=post, values=values)
+
+    @app.post("/trends/<int:trend_id>/delete")
+    @login_required
+    def delete_trend(trend_id):
+        db = get_db()
+        post = db.execute(
+            """
+            SELECT member_id, photo_filename, document_filename
+            FROM trends WHERE id = ?
+            """,
+            (trend_id,),
+        ).fetchone()
+        if post is None:
+            abort(404)
+        if post["member_id"] != g.member["id"]:
+            abort(403)
+        with db:
+            result = db.execute(
+                "DELETE FROM trends WHERE id = ? AND member_id = ?",
+                (trend_id, g.member["id"]),
+            )
+        if result.rowcount != 1:
+            abort(404)
+        uploads_removed = remove_trend_upload(post["photo_filename"])
+        uploads_removed = remove_trend_upload(post["document_filename"]) and uploads_removed
+        if uploads_removed:
+            flash("Your trend was deleted.", "success")
+        else:
+            flash("Your trend was deleted, but one or more uploads could not be cleaned up.", "error")
+        return redirect(url_for("trends_page"))
+
+    @app.get("/trends/photos/<filename>")
+    @login_required
+    def trend_photo_file(filename):
+        exists = get_db().execute(
+            "SELECT 1 FROM trends WHERE photo_filename = ?", (filename,)
+        ).fetchone()
+        if exists is None:
+            abort(404)
+        response = send_from_directory(app.config["TREND_UPLOAD_FOLDER"], filename)
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.get("/trends/<int:trend_id>/file")
+    @login_required
+    def trend_document_file(trend_id):
+        post = get_db().execute(
+            "SELECT document_filename, document_name FROM trends WHERE id = ?",
+            (trend_id,),
+        ).fetchone()
+        if post is None or not post["document_filename"]:
+            abort(404)
+        extension = Path(post["document_filename"]).suffix.lower()
+        response = send_from_directory(
+            app.config["TREND_UPLOAD_FOLDER"],
+            post["document_filename"],
+            as_attachment=extension != ".pdf",
+            download_name=post["document_name"],
+            mimetype=TREND_DOCUMENT_TYPES[extension],
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @app.get("/debts")
     @login_required
@@ -1800,7 +2188,7 @@ def create_app(test_config=None):
 
     @app.route("/outside-funds/<int:fund_id>/edit", methods=("GET", "POST"))
     @login_required
-    @record_manager_required
+    @approver_required
     def edit_outside_fund(fund_id):
         db = get_db()
         fund = db.execute(
@@ -1845,27 +2233,61 @@ def create_app(test_config=None):
 
     @app.post("/outside-funds/<int:fund_id>/archive")
     @login_required
-    @record_manager_required
+    @approver_required
     def archive_outside_fund(fund_id):
         exists = get_db().execute(
             "SELECT 1 FROM outside_funds WHERE id = ?", (fund_id,)
         ).fetchone()
         if exists is None:
             abort(404)
-        set_archived_record("outside_funds", fund_id, True, "Outside-fund entry")
+        set_archived_record(
+            "outside_funds",
+            fund_id,
+            True,
+            "Outside-fund entry",
+            required_role="is_approver",
+        )
         return redirect(url_for("outside_funds_page"))
 
     @app.post("/outside-funds/<int:fund_id>/restore")
     @login_required
-    @record_manager_required
+    @approver_required
     def restore_outside_fund(fund_id):
         exists = get_db().execute(
             "SELECT 1 FROM outside_funds WHERE id = ?", (fund_id,)
         ).fetchone()
         if exists is None:
             abort(404)
-        set_archived_record("outside_funds", fund_id, False, "Outside-fund entry")
+        set_archived_record(
+            "outside_funds",
+            fund_id,
+            False,
+            "Outside-fund entry",
+            required_role="is_approver",
+        )
         return redirect(url_for("outside_funds_page"))
+
+    @app.post("/outside-funds/<int:fund_id>/delete")
+    @login_required
+    @approver_required
+    def delete_archived_outside_fund(fund_id):
+        db = get_db()
+        exists = db.execute(
+            "SELECT 1 FROM outside_funds WHERE id = ? AND deleted_at IS NOT NULL",
+            (fund_id,),
+        ).fetchone()
+        if exists is None:
+            abort(404)
+        with db:
+            result = db.execute(
+                "DELETE FROM outside_funds WHERE id = ? AND deleted_at IS NOT NULL",
+                (fund_id,),
+            )
+        if result.rowcount != 1:
+            flash("This outside-fund entry could not be deleted.", "error")
+        else:
+            flash("Archived outside-fund entry permanently deleted.", "success")
+        return redirect(url_for("outside_funds_page", archived=1))
 
     return app
 

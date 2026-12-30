@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Trends · EFVS Limited Company{% endblock %}
+{% block content %}
+<section class="welcome-row compact">
+  <div>
+    <p class="eyebrow">SHARED IDEAS &amp; UPDATES</p>
+    <h1>Trends</h1>
+    <p class="muted">Share news, opportunities, photos, and ideas that can help our projects, businesses, and community grow.</p>
+  </div>
+</section>
+<section class="panel form-panel">
+  <div class="section-heading"><div><p class="eyebrow">START A CONVERSATION</p><h2>Share a trend</h2></div></div>
+  <form method="post" class="stack-form" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Your update
+      <textarea name="content" rows="4" maxlength="3000" placeholder="What news, project, business idea, or useful information would you like to share?"></textarea>
+    </label>
+    <label>Photo <span class="field-help">Optional · JPEG, PNG, GIF, or WebP, up to 25 MB</span>
+      <input type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp">
+    </label>
+    <label>Book or document <span class="field-help">Optional · PDF, EPUB, DOCX, RTF, or TXT, up to 25 MB</span>
+      <input type="file" name="document" accept=".pdf,.epub,.docx,.rtf,.txt,application/pdf,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/rtf,text/plain">
+    </label>
+    <button class="button button-primary align-start" type="submit">Post to Trends</button>
+  </form>
+</section>
+<section class="panel">
+  <div class="section-heading">
+    <div><p class="eyebrow">MEMBER UPDATES</p><h2>Latest trends</h2></div>
+  </div>
+  {% if posts %}
+    <div class="activity-list trend-feed" role="region" aria-label="Trends feed" tabindex="0">
+      {% for post in posts %}
+        <article class="trend-post">
+          <div class="activity-card-top">
+            <span>Shared by {{ post['author_name'] }}</span>
+            <time datetime="{{ post['created_at'] }}">{{ post['created_at'][:10] }}</time>
+          </div>
+          {% if post['content'] %}<p class="trend-content">{{ post['content'] }}</p>{% endif %}
+          {% if post['photo_filename'] %}
+            <img class="trend-photo" src="{{ url_for('trend_photo_file', filename=post['photo_filename']) }}" alt="Photo shared by {{ post['author_name'] }}">
+          {% endif %}
+          {% if post['document_filename'] %}
+            <p class="trend-document"><a href="{{ url_for('trend_document_file', trend_id=post['id']) }}" target="_blank" rel="noopener">Read or download: {{ post['document_name'] }}</a></p>
+          {% endif %}
+          {% if post['updated_at'] != post['created_at'] %}<p class="trend-edited">Edited {{ post['updated_at'][:10] }}</p>{% endif %}
+          {% if post['member_id'] == current_member['id'] %}
+            <div class="record-actions">
+              <a class="button button-small" href="{{ url_for('edit_trend', trend_id=post['id']) }}">Edit</a>
+              <form method="post" action="{{ url_for('delete_trend', trend_id=post['id']) }}" onsubmit="return confirm('Delete this trend post?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="button button-small button-muted" type="submit">Delete</button>
+              </form>
+            </div>
+          {% endif %}
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="empty-state">No trends have been shared yet. Add the first update for your fellow members.</p>
+  {% endif %}
+</section>
+{% endblock %}
