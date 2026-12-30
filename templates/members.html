@@ -9,62 +9,6 @@
   </div>
   {% if can_manage_records %}<a class="button button-primary" href="{{ url_for('add_member') }}">+ Add member</a>{% endif %}
 </section>
-{% if can_manage_records and pending_members %}
-<section class="panel">
-  <div class="section-heading">
-    <div><p class="eyebrow">REVIEW REQUIRED</p><h2>Registration requests</h2></div>
-  </div>
-  <div class="member-grid">
-    {% for member in pending_members %}
-      <article class="panel member-card pending-member-card">
-        <div class="member-card-heading">
-          <div class="member-avatar" aria-hidden="true">{{ member['display_name'][0]|upper }}</div>
-          <div class="member-heading-copy"><h2>{{ member['display_name'] }}</h2></div>
-          <span class="badge badge-pending">Pending</span>
-        </div>
-        <dl class="member-details">
-          <div><dt>Phone</dt><dd>{{ member['phone'] or "Not provided" }}</dd></div>
-          <div><dt>Email</dt><dd>{{ member['email'] or "Not provided" }}</dd></div>
-          <div><dt>Location</dt><dd>{{ member['location'] or "Not provided" }}</dd></div>
-        </dl>
-        <form method="post" action="{{ url_for('approve_registration', member_id=member['id']) }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button class="button button-primary" type="submit">Approve registration</button>
-        </form>
-        <form method="post" action="{{ url_for('remove_registration', member_id=member['id']) }}" onsubmit="return confirm('Remove this pending member registration?');">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button class="button button-muted" type="submit">Remove registration</button>
-        </form>
-      </article>
-    {% endfor %}
-  </div>
-</section>
-{% endif %}
-{% if can_manage_records and pending_visitors %}
-<section class="panel">
-  <div class="section-heading">
-    <div><p class="eyebrow">VISITOR SIGNUPS</p><h2>Pending visitor signups</h2></div>
-  </div>
-  <div class="member-grid">
-    {% for visitor in pending_visitors %}
-      <article class="panel member-card pending-member-card">
-        <div class="member-card-heading">
-          <div class="member-avatar" aria-hidden="true">{{ visitor['display_name'][0]|upper }}</div>
-          <div class="member-heading-copy"><h2>{{ visitor['display_name'] }}</h2></div>
-          <span class="badge badge-pending">Pending</span>
-        </div>
-        <dl class="member-details">
-          <div><dt>Email</dt><dd>{{ visitor['email'] }}</dd></div>
-        </dl>
-        <form method="post" action="{{ url_for('remove_pending_visitor', visitor_id=visitor['id']) }}" onsubmit="return confirm('Remove this unverified visitor signup?');">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button class="button button-muted" type="submit">Remove signup</button>
-        </form>
-      </article>
-    {% endfor %}
-  </div>
-</section>
-{% endif %}
 <section class="member-grid">
   {% for member in members %}
     <article class="panel member-card">

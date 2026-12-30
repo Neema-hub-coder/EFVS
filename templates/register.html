@@ -1,17 +1,26 @@
 {% extends "base.html" %}
-{% block title %}Register · EFVS Limited Company{% endblock %}
+{% block title %}Create account · EFVS Limited Company{% endblock %}
 {% block content %}
 <section class="auth-card wide-card">
-  <p class="eyebrow">VISITOR ACCESS</p>
-  <h1>Register</h1>
-  <p class="muted">Enter your name, email, and password for public visitor access. If you have registered before, use the same email and password to enter again.</p>
+  <p class="eyebrow">REQUEST MEMBER ACCESS</p>
+  <h1>Create account</h1>
+  <p class="muted">Create an account request to join EFVS. Fidelia will review it; after approval, you can sign in and access the member workspace.</p>
   <form method="post" class="stack-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Full name
       <input name="display_name" maxlength="80" autocomplete="name" value="{{ values['display_name'] }}" required>
     </label>
+    <label>Username <span class="field-help">3–30 letters, numbers, dots, dashes, or underscores</span>
+      <input name="username" minlength="3" maxlength="30" pattern="[A-Za-z0-9_.-]{3,30}" autocomplete="username" value="{{ values['username'] }}" required>
+    </label>
     <label>Email
       <input type="email" name="email" maxlength="254" autocomplete="email" value="{{ values['email'] }}" required>
+    </label>
+    <label>Phone <span class="field-help">Optional</span>
+      <input name="phone" maxlength="40" autocomplete="tel" value="{{ values['phone'] }}">
+    </label>
+    <label>Location <span class="field-help">Optional</span>
+      <input name="location" maxlength="160" autocomplete="address-level2" value="{{ values['location'] }}">
     </label>
     <label>Password <span class="field-help">At least 10 characters</span>
       <div class="password-field">
@@ -27,7 +36,7 @@
         </button>
       </div>
     </label>
-    <button class="button button-primary" type="submit">Register here</button>
+    <button class="button button-primary" type="submit">Send account request</button>
   </form>
   <p class="registration-link">Already have an account? <a href="{{ url_for('login') }}">Sign in</a></p>
 </section>

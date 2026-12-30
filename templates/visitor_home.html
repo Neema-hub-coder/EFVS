@@ -2,11 +2,11 @@
 {% block title %}Visitor area · EFVS Limited Company{% endblock %}
 {% block content %}
 <section class="visitor-home">
-  <p class="eyebrow">EFVS LIMITED COMPANY · VISITOR AREA</p>
+  <p class="eyebrow">EFVS LIMITED COMPANY · {{ current_visitor['role_label']|upper }}</p>
   <h1>Welcome, {{ current_visitor['display_name'] }}.</h1>
-  <p class="visitor-intro">Thank you for verifying your email and visiting EFVS. We work together toward shared goals through saving, planning, and responsible teamwork.</p>
+  <p class="visitor-intro">Thank you for visiting EFVS. We work together toward shared goals through saving, planning, and responsible teamwork.</p>
   <div class="visitor-info">
-    <h2>About visitor access</h2>
+    <h2>Your role: {{ current_visitor['role_label'] }}</h2>
     <p>This visitor area contains public information only. Member profiles, savings, debts, and internal company activities are private and available only to authorized members.</p>
   </div>
 </section>

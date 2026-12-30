@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Visitors · EFVS Limited Company{% endblock %}
+{% block content %}
+<section class="welcome-row compact">
+  <div>
+    <p class="eyebrow">PUBLIC ACCESS MANAGEMENT</p>
+    <h1>Visitors</h1>
+    <p class="muted">Review visitor registrations, assign their role, and keep a list of people approved for public access.</p>
+  </div>
+</section>
+<section class="panel">
+  <div class="section-heading">
+    <div><p class="eyebrow">REVIEW REQUIRED</p><h2>Registration requests</h2></div>
+    <span class="badge badge-pending">{{ pending_visitors|length }} pending</span>
+  </div>
+  {% if pending_visitors %}
+    <div class="member-grid">
+      {% for visitor in pending_visitors %}
+        <article class="panel member-card pending-member-card">
+          <div class="member-card-heading">
+            <div class="member-avatar" aria-hidden="true">{{ visitor['display_name'][0]|upper }}</div>
+            <div class="member-heading-copy"><h2>{{ visitor['display_name'] }}</h2></div>
+            <span class="badge badge-pending">Pending</span>
+          </div>
+          <dl class="member-details">
+            <div><dt>Username</dt><dd>{{ visitor['username'] }}</dd></div>
+            <div><dt>Email</dt><dd><a href="mailto:{{ visitor['email'] }}">{{ visitor['email'] }}</a></dd></div>
+            <div><dt>Phone</dt><dd>{{ visitor['phone'] or "Not provided" }}</dd></div>
+            <div><dt>Location</dt><dd>{{ visitor['location'] or "Not provided" }}</dd></div>
+            <div><dt>Requested</dt><dd>{{ visitor['created_at'][:10] }}</dd></div>
+          </dl>
+          <form method="post" action="{{ url_for('approve_visitor', visitor_id=visitor['id']) }}" class="stack-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <label>Role on the website
+              <input name="role_label" maxlength="100" value="Visitor" required>
+            </label>
+            <button class="button button-primary" type="submit">Approve visitor</button>
+          </form>
+          <form method="post" action="{{ url_for('remove_pending_visitor', visitor_id=visitor['id']) }}" onsubmit="return confirm('Remove this visitor registration request?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="button button-muted" type="submit">Delete request</button>
+          </form>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="empty-state">There are no visitor registration requests waiting for approval.</p>
+  {% endif %}
+</section>
+<section class="panel">
+  <div class="section-heading">
+    <div><p class="eyebrow">APPROVED PUBLIC ACCESS</p><h2>Visitors</h2></div>
+    <span class="badge badge-approved">{{ visitors|length }} approved</span>
+  </div>
+  {% if visitors %}
+    <div class="member-grid">
+      {% for visitor in visitors %}
+        <article class="panel member-card">
+          <div class="member-card-heading">
+            <div class="member-avatar" aria-hidden="true">{{ visitor['display_name'][0]|upper }}</div>
+            <div class="member-heading-copy"><h2>{{ visitor['display_name'] }}</h2></div>
+            <span class="badge badge-approved">Approved</span>
+          </div>
+          <p class="member-position">{{ visitor['role_label'] }}</p>
+          <dl class="member-details">
+            <div><dt>Username</dt><dd>{{ visitor['username'] or "Not set" }}</dd></div>
+            <div><dt>Email</dt><dd><a href="mailto:{{ visitor['email'] }}">{{ visitor['email'] }}</a></dd></div>
+            <div><dt>Phone</dt><dd>{{ visitor['phone'] or "Not provided" }}</dd></div>
+            <div><dt>Location</dt><dd>{{ visitor['location'] or "Not provided" }}</dd></div>
+          </dl>
+          <form method="post" action="{{ url_for('remove_approved_visitor', visitor_id=visitor['id']) }}" onsubmit="return confirm('Permanently delete this approved visitor account? They will lose access to the visitor area.');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="button button-muted" type="submit">Delete visitor</button>
+          </form>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="empty-state">No visitors have been approved yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -4,10 +4,10 @@
 <section class="auth-card">
   <p class="eyebrow">MEMBER SIGN IN</p>
   <h1>Welcome back</h1>
-  <p class="muted">Members sign in with a username. Visitors can register for public access.</p>
+  <p class="muted">Members sign in with their username. Approved visitors can sign in with their username or email.</p>
   <form method="post" class="stack-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Username<input name="username" autocomplete="username" required autofocus></label>
+    <label>Username or email<input name="username" autocomplete="username" required autofocus></label>
     <label>Password
       <div class="password-field">
         <input id="password" type="password" name="password" autocomplete="current-password" required>
@@ -24,6 +24,6 @@
     </label>
     <button class="button button-primary" type="submit">Sign in</button>
   </form>
-  <p class="registration-link">Want to visit the website? <a href="{{ url_for('register') }}">Register here</a></p>
+  <p class="registration-link">New to EFVS? <a href="{{ url_for('register') }}">Create account</a></p>
 </section>
 {% endblock %}

@@ -85,14 +85,25 @@ class CooperativeAppTests(unittest.TestCase):
             )
         return response
 
-    def _register_visitor(self, display_name, email, password="visitor-password"):
+    def _request_member_account(
+        self,
+        display_name,
+        username,
+        email,
+        password="visitor-password",
+        phone="",
+        location="",
+    ):
         return self.client.post(
             "/register",
             data={
                 "csrf_token": self._csrf(),
                 "display_name": display_name,
+                "username": username,
                 "email": email,
                 "password": password,
+                "phone": phone,
+                "location": location,
             },
             follow_redirects=True,
         )
@@ -425,58 +436,157 @@ class CooperativeAppTests(unittest.TestCase):
     def test_login_form_has_accessible_password_visibility_control(self):
         response = self.client.get("/login")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b">Username<", response.data)
+        self.assertIn(b">Username or email<", response.data)
         self.assertNotIn(b"visitor email", response.data.lower())
-        self.assertIn(b"Register here", response.data)
-        self.assertNotIn(b"Create a visitor account", response.data)
+        self.assertIn(b"Create account", response.data)
+        self.assertNotIn(b"visitor access", response.data.lower())
         self.assertIn(b'id="password" type="password"', response.data)
         self.assertIn(b'data-password-toggle', response.data)
         self.assertIn(b'aria-label="Show password"', response.data)
 
-    def test_visitor_registers_without_email_verification_and_only_sees_public_information(self):
+    def test_new_account_requests_are_approved_and_assigned_roles_in_visitors_space(self):
         registration_form = self.client.get("/register")
         self.assertEqual(registration_form.status_code, 200)
-        self.assertIn(b">Register</h1>", registration_form.data)
-        self.assertIn(b"Register here", registration_form.data)
-        self.assertNotIn(b"verification", registration_form.data.lower())
-        self.assertIn(b"same email and password", registration_form.data)
-        self.assertNotIn(b'name="username"', registration_form.data)
-        self.assertNotIn(b'name="phone"', registration_form.data)
+        self.assertIn(b">Create account</h1>", registration_form.data)
+        self.assertIn(b"Fidelia will review it", registration_form.data)
+        self.assertIn(b'name="username"', registration_form.data)
+        self.assertIn(b'name="phone"', registration_form.data)
+        self.assertIn(b'name="location"', registration_form.data)
         self.assertNotIn(b'name="password_confirmation"', registration_form.data)
-        response = self._register_visitor(
-            "Aline Visitor", "aline@example.test", "aline-visitor-password"
+        response = self._request_member_account(
+            "Aline Visitor",
+            "alinevisitor",
+            "aline@example.test",
+            "aline-visitor-password",
+            "+250 788 123 456",
+            "Kigali",
         )
-        self.assertIn(b"Registration complete", response.data)
-        self.assertIn(b"Welcome, Aline Visitor", response.data)
-        self.assertNotIn(b"verification", response.data.lower())
+        self.assertIn(b"VISITOR REQUEST RECEIVED", response.data)
+        self.assertIn(b"Your visitor registration is waiting for Fidelia", response.data)
+        self.assertIn(b"Continue to sign in", response.data)
+        duplicate_email = self._request_member_account(
+            "Another Applicant",
+            "anotherapplicant",
+            "aline@example.test",
+            "another-long-password",
+        )
+        self.assertIn(b"account request with that email already exists", duplicate_email.data)
+        duplicate_username = self._request_member_account(
+            "Another Applicant",
+            "alinevisitor",
+            "another@example.test",
+            "another-long-password",
+        )
+        self.assertIn(b"That username is already in use", duplicate_username.data)
+        with self.client.session_transaction() as browser_session:
+            token = browser_session["csrf_token"]
+        continued = self.client.post(
+            "/welcome/continue",
+            data={"csrf_token": token},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Welcome back", continued.data)
 
         with self.app.app_context():
             from flask import current_app
 
             connection = sqlite3.connect(current_app.config["DATABASE"])
             try:
-                member_count = connection.execute(
-                    "SELECT COUNT(*) FROM members"
-                ).fetchone()[0]
-                visitor = connection.execute(
-                    "SELECT id, is_verified FROM visitors WHERE email = ?",
-                    ("aline@example.test",),
+                member_count, visitor_count = connection.execute(
+                    """
+                    SELECT
+                        (SELECT COUNT(*) FROM members),
+                        (SELECT COUNT(*) FROM visitors)
+                    """
+                ).fetchone()
+                applicant = connection.execute(
+                    """
+                    SELECT display_name, username, phone, email, location,
+                        is_verified, role_label
+                    FROM visitors WHERE username = ?
+                    """,
+                    ("alinevisitor",),
                 ).fetchone()
             finally:
                 connection.close()
-        _, is_verified = visitor
         self.assertEqual(member_count, 3)
-        self.assertEqual(is_verified, 1)
-        self.assertIn(b"public information only", response.data)
-        self.assertNotIn(b"Total funds on account", response.data)
-        self.assertNotIn(b"UFITINEMA Fidelia", response.data)
-        self.assertEqual(self.client.get("/").headers["Location"], "/visitor")
-        private_page = self.client.get("/members")
-        self.assertEqual(private_page.status_code, 302)
-        self.assertEqual(private_page.headers["Location"], "/visitor")
+        self.assertEqual(visitor_count, 1)
+        self.assertEqual(
+            applicant,
+            (
+                "Aline Visitor",
+                "alinevisitor",
+                "+250 788 123 456",
+                "aline@example.test",
+                "Kigali",
+                0,
+                "Visitor",
+            ),
+        )
+        self.assertEqual(self.client.get("/members").headers["Location"], "/login")
 
+        pending_signin = self.client.post(
+            "/login",
+            data={
+                "csrf_token": self._csrf(),
+                "username": "alinevisitor",
+                "password": "aline-visitor-password",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"awaiting Fidelia&#39;s approval", pending_signin.data)
+
+        self._login("fidelia", "long-password-one")
+        directory = self.client.get("/members")
+        self.assertNotIn(b"Registration requests", directory.data)
+        self.assertNotIn(b"Aline Visitor", directory.data)
+        approvals = self.client.get("/visitors")
+        self.assertIn(b"Aline Visitor", approvals.data)
+        self.assertIn(b"alinevisitor", approvals.data)
+        self.assertIn(b"aline@example.test", approvals.data)
+        self.assertIn(b'name="role_label"', approvals.data)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                visitor_id = connection.execute(
+                    "SELECT id FROM visitors WHERE username = ?",
+                    ("alinevisitor",),
+                ).fetchone()[0]
+            finally:
+                connection.close()
+        invalid_role = self.client.post(
+            f"/visitors/{visitor_id}/approve",
+            data={"csrf_token": self._csrf(), "role_label": " "},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Enter a visitor role", invalid_role.data)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT is_verified FROM visitors WHERE id = ?", (visitor_id,)
+                    ).fetchone()[0],
+                    0,
+                )
+            finally:
+                connection.close()
+        approved = self.client.post(
+            f"/visitors/{visitor_id}/approve",
+            data={"csrf_token": self._csrf(), "role_label": "Project observer"},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Visitor registration approved", approved.data)
+        self.assertIn(b"Project observer", approved.data)
+        signed_in = self._login("alinevisitor", "aline-visitor-password")
+        self.assertIn(b"Your role: Project observer", signed_in.data)
+        self.assertEqual(self.client.get("/members").headers["Location"], "/visitor")
         self.client.post("/visitor/logout", data={"csrf_token": self._csrf()})
-        response = self.client.post(
+        signed_in_by_email = self.client.post(
             "/login",
             data={
                 "csrf_token": self._csrf(),
@@ -485,17 +595,15 @@ class CooperativeAppTests(unittest.TestCase):
             },
             follow_redirects=True,
         )
-        self.assertIn(b"Username or password is incorrect.", response.data)
-        self.assertNotIn(b"Welcome, Aline Visitor", response.data)
-
-        rejected_registration = self._register_visitor(
-            "Aline Visitor", "aline@example.test", "wrong-visitor-password"
+        self.assertIn(b"Your role: Project observer", signed_in_by_email.data)
+        self._login("fidelia", "long-password-one")
+        visitor_directory = self.client.get("/visitors")
+        self.assertIn(b"Project observer", visitor_directory.data)
+        self.assertIn(b"alinevisitor", visitor_directory.data)
+        self.assertIn(
+            b"There are no visitor registration requests waiting for approval",
+            visitor_directory.data,
         )
-        self.assertIn(b"existing password to continue", rejected_registration.data)
-        response = self._register_visitor(
-            "Aline Visitor", "aline@example.test", "aline-visitor-password"
-        )
-        self.assertIn(b"Welcome, Aline Visitor", response.data)
 
     def test_registration_rejects_invalid_email_and_short_password(self):
         for email, password, expected_message in (
@@ -511,6 +619,7 @@ class CooperativeAppTests(unittest.TestCase):
                 data={
                     "csrf_token": self._csrf(),
                     "display_name": "New Person",
+                    "username": "newperson",
                     "email": email,
                     "password": password,
                 },
@@ -523,7 +632,7 @@ class CooperativeAppTests(unittest.TestCase):
             connection = sqlite3.connect(current_app.config["DATABASE"])
             try:
                 count = connection.execute(
-                    "SELECT COUNT(*) FROM visitors"
+                    "SELECT COUNT(*) FROM visitors WHERE is_verified = 0"
                 ).fetchone()[0]
             finally:
                 connection.close()
@@ -532,11 +641,61 @@ class CooperativeAppTests(unittest.TestCase):
     def test_registration_form_has_show_password_control_and_email_type(self):
         response = self.client.get("/register")
         self.assertIn(b'type="email" name="email"', response.data)
+        self.assertIn(b'name="username"', response.data)
         self.assertIn(b'id="password" type="password"', response.data)
         self.assertIn(b'data-password-toggle', response.data)
         self.assertIn(b'aria-label="Show password"', response.data)
 
-    def test_fidelia_can_remove_legacy_pending_member_registration(self):
+    def test_existing_visitor_table_migrates_with_username_and_role_fields(self):
+        database_path = Path(self.temporary_directory.name) / "legacy-visitors.sqlite3"
+        connection = sqlite3.connect(database_path)
+        try:
+            connection.execute(
+                """
+                CREATE TABLE visitors (
+                    id INTEGER PRIMARY KEY,
+                    display_name TEXT NOT NULL,
+                    email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    is_verified INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO visitors
+                    (display_name, email, password_hash, is_verified, created_at)
+                VALUES ('Old Visitor', 'old@example.test', 'hash', 1, '2026-12-01')
+                """
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        migrated_app = create_app(
+            {
+                "TESTING": True,
+                "DATABASE": str(database_path),
+                "TREND_UPLOAD_FOLDER": str(Path(self.temporary_directory.name) / "legacy-trends"),
+                "SECRET_KEY": "visitor-migration-key",
+            }
+        )
+        self.assertIn("/visitors", {rule.rule for rule in migrated_app.url_map.iter_rules()})
+        connection = sqlite3.connect(database_path)
+        try:
+            columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(visitors)")
+            }
+            old_visitor = connection.execute(
+                "SELECT username, phone, location, role_label FROM visitors"
+            ).fetchone()
+        finally:
+            connection.close()
+        self.assertTrue({"username", "phone", "location", "role_label"}.issubset(columns))
+        self.assertEqual(old_visitor, (None, "", "", "Visitor"))
+
+    def test_legacy_pending_member_requests_do_not_appear_in_members_directory(self):
         with self.app.app_context():
             from flask import current_app
 
@@ -557,7 +716,7 @@ class CooperativeAppTests(unittest.TestCase):
 
         self._login("fidelia", "long-password-one")
         directory = self.client.get("/members")
-        self.assertIn(b"Remove registration", directory.data)
+        self.assertNotIn(b"Remove registration", directory.data)
         removed = self.client.post(
             f"/members/{member_id}/remove-registration",
             data={"csrf_token": self._csrf()},
@@ -593,7 +752,7 @@ class CooperativeAppTests(unittest.TestCase):
         self.assertIn(b"Your trend was posted.", photo_only.data)
         self.assertIn(b"Latest trends", photo_only.data)
 
-    def test_fidelia_can_remove_pending_visitor_but_not_active_visitor(self):
+    def test_fidelia_can_delete_pending_and_approved_visitors_only(self):
         with self.app.app_context():
             from flask import current_app
 
@@ -618,6 +777,7 @@ class CooperativeAppTests(unittest.TestCase):
                 connection.close()
 
         self._login("elisa", "long-password-three")
+        self.assertEqual(self.client.get("/visitors").status_code, 403)
         denied = self.client.post(
             f"/visitors/{visitor_id}/remove-pending",
             data={"csrf_token": self._csrf()},
@@ -625,15 +785,17 @@ class CooperativeAppTests(unittest.TestCase):
         self.assertEqual(denied.status_code, 403)
 
         self._login("fidelia", "long-password-one")
-        directory = self.client.get("/members")
-        self.assertIn(b"Pending visitor signups", directory.data)
+        directory = self.client.get("/visitors")
+        self.assertIn(b"Registration requests", directory.data)
         self.assertIn(b"pending@example.test", directory.data)
+        self.assertIn(b"Delete request", directory.data)
         removed = self.client.post(
             f"/visitors/{visitor_id}/remove-pending",
             data={"csrf_token": self._csrf()},
             follow_redirects=True,
         )
         self.assertIn(b"Pending visitor signup removed", removed.data)
+        self.assertIn(b"There are no visitor registration requests waiting for approval", removed.data)
         with self.app.app_context():
             from flask import current_app
 
@@ -649,27 +811,64 @@ class CooperativeAppTests(unittest.TestCase):
                 connection.close()
 
         self.client.post("/logout", data={"csrf_token": self._csrf()})
-        response = self._register_visitor(
-            "Verified Visitor", "verified@example.test"
-        )
-        self.assertIn(b"Welcome, Verified Visitor", response.data)
         with self.app.app_context():
             from flask import current_app
 
             connection = sqlite3.connect(current_app.config["DATABASE"])
             try:
-                verified_id = connection.execute(
-                    "SELECT id FROM visitors WHERE email = ?",
-                    ("verified@example.test",),
-                ).fetchone()[0]
+                cursor = connection.execute(
+                    """
+                    INSERT INTO visitors
+                        (display_name, email, password_hash, is_verified, created_at)
+                    VALUES (?, ?, ?, 1, ?)
+                    """,
+                    (
+                        "Verified Visitor",
+                        "verified@example.test",
+                        "unused-hash",
+                        "2026-12-26T00:00:00+00:00",
+                    ),
+                )
+                verified_id = cursor.lastrowid
+                connection.commit()
             finally:
                 connection.close()
+        self._login("fidelia", "long-password-one")
+        visitor_directory = self.client.get("/visitors")
+        self.assertIn(b"verified@example.test", visitor_directory.data)
+        self.assertIn(b"Delete visitor", visitor_directory.data)
+        self._login("elisa", "long-password-three")
+        denied_approved_delete = self.client.post(
+            f"/visitors/{verified_id}/remove-approved",
+            data={"csrf_token": self._csrf()},
+        )
+        self.assertEqual(denied_approved_delete.status_code, 403)
         self._login("fidelia", "long-password-one")
         forbidden_delete = self.client.post(
             f"/visitors/{verified_id}/remove-pending",
             data={"csrf_token": self._csrf()},
         )
         self.assertEqual(forbidden_delete.status_code, 404)
+        deleted_visitor = self.client.post(
+            f"/visitors/{verified_id}/remove-approved",
+            data={"csrf_token": self._csrf()},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Approved visitor removed", deleted_visitor.data)
+        self.assertNotIn(b"verified@example.test", deleted_visitor.data)
+        with self.app.app_context():
+            from flask import current_app
+
+            connection = sqlite3.connect(current_app.config["DATABASE"])
+            try:
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM visitors WHERE id = ?", (verified_id,)
+                    ).fetchone()[0],
+                    0,
+                )
+            finally:
+                connection.close()
 
     def test_record_manager_can_remove_approver_and_their_own_account(self):
         manager_id = self.member_ids["fidelia"]

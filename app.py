@@ -46,8 +46,12 @@ CREATE TABLE IF NOT EXISTS visitors (
     id INTEGER PRIMARY KEY,
     display_name TEXT NOT NULL,
     email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    username TEXT,
     password_hash TEXT NOT NULL,
     is_verified INTEGER NOT NULL DEFAULT 1 CHECK (is_verified IN (0, 1)),
+    phone TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    role_label TEXT NOT NULL DEFAULT 'Visitor',
     created_at TEXT NOT NULL
 );
 
@@ -242,6 +246,24 @@ def create_app(test_config=None):
         for column, definition in member_additions.items():
             if column not in member_columns:
                 connection.execute(f"ALTER TABLE members ADD COLUMN {column} {definition}")
+        visitor_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(visitors)")
+        }
+        visitor_additions = {
+            "username": "TEXT",
+            "phone": "TEXT NOT NULL DEFAULT ''",
+            "location": "TEXT NOT NULL DEFAULT ''",
+            "role_label": "TEXT NOT NULL DEFAULT 'Visitor'",
+        }
+        for column, definition in visitor_additions.items():
+            if column not in visitor_columns:
+                connection.execute(f"ALTER TABLE visitors ADD COLUMN {column} {definition}")
+        connection.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS visitors_username_unique
+            ON visitors(username) WHERE username IS NOT NULL AND username != ''
+            """
+        )
         connection.execute(
             """
             UPDATE members
@@ -736,14 +758,14 @@ def create_app(test_config=None):
         if g.get("visitor"):
             return redirect(url_for("visitor_home"))
         if request.method == "POST":
-            username = request.form.get("username", "").strip().lower()
+            login_name = request.form.get("username", "").strip().lower()
             password = request.form.get("password", "")
             member = get_db().execute(
-                "SELECT * FROM members WHERE username = ?", (username,)
+                "SELECT * FROM members WHERE username = ?", (login_name,)
             ).fetchone()
             if member and check_password_hash(member["password_hash"], password):
                 if member["registration_status"] == "PENDING":
-                    flash("Your registration is awaiting Fidelia's approval.", "error")
+                    flash("Your account is awaiting Fidelia's approval.", "error")
                     return render_template("login.html")
                 if not member["is_active"]:
                     flash("This account is inactive. Contact Fidelia for assistance.", "error")
@@ -753,7 +775,24 @@ def create_app(test_config=None):
                 session["csrf_token"] = secrets.token_urlsafe(32)
                 session["welcome_pending"] = True
                 return redirect(url_for("welcome"))
-            flash("Username or password is incorrect.", "error")
+            visitor = None
+            if member is None:
+                visitor = get_db().execute(
+                    """
+                    SELECT * FROM visitors
+                    WHERE email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE
+                    """,
+                    (login_name, login_name),
+                ).fetchone()
+            if visitor and check_password_hash(visitor["password_hash"], password):
+                if not visitor["is_verified"]:
+                    flash("Your registration is awaiting Fidelia's approval.", "error")
+                    return render_template("login.html")
+                session.clear()
+                session["visitor_id"] = visitor["id"]
+                session["csrf_token"] = secrets.token_urlsafe(32)
+                return redirect(url_for("visitor_home"))
+            flash("Username/email or password is incorrect.", "error")
         return render_template("login.html")
 
     @app.route("/register", methods=("GET", "POST"))
@@ -764,82 +803,87 @@ def create_app(test_config=None):
             return redirect(url_for("visitor_home"))
         values = {
             "display_name": "",
+            "username": "",
             "email": "",
+            "phone": "",
+            "location": "",
         }
         if request.method == "POST":
             values = {
                 "display_name": request.form.get("display_name", "").strip(),
+                "username": request.form.get("username", "").strip().lower(),
                 "email": request.form.get("email", "").strip().lower(),
+                "phone": request.form.get("phone", "").strip(),
+                "location": request.form.get("location", "").strip(),
             }
             password = request.form.get("password", "")
             errors = []
             if not values["display_name"] or len(values["display_name"]) > 80:
                 errors.append("Enter your full name (up to 80 characters).")
+            if not USERNAME_PATTERN.fullmatch(values["username"]):
+                errors.append(
+                    "Username must use 3–30 letters, numbers, dots, dashes, or underscores."
+                )
             if (
                 len(values["email"]) > 254
                 or not EMAIL_PATTERN.fullmatch(values["email"])
             ):
                 errors.append("Enter a valid email address.")
+            if len(values["phone"]) > 40:
+                errors.append("Phone number must be 40 characters or fewer.")
+            if len(values["location"]) > 160:
+                errors.append("Location must be 160 characters or fewer.")
             if len(password) < 10:
                 errors.append("Password must be at least 10 characters.")
+            db = get_db()
+            if USERNAME_PATTERN.fullmatch(values["username"]) and (
+                db.execute(
+                    "SELECT 1 FROM members WHERE username = ?",
+                    (values["username"],),
+                ).fetchone()
+                or db.execute(
+                    "SELECT 1 FROM visitors WHERE username = ? COLLATE NOCASE",
+                    (values["username"],),
+                ).fetchone()
+            ):
+                errors.append("That username is already in use. Choose another.")
+            if EMAIL_PATTERN.fullmatch(values["email"]) and (
+                db.execute(
+                    "SELECT 1 FROM members WHERE lower(email) = ?",
+                    (values["email"],),
+                ).fetchone()
+                or db.execute(
+                    "SELECT 1 FROM visitors WHERE email = ? COLLATE NOCASE",
+                    (values["email"],),
+                ).fetchone()
+            ):
+                errors.append("An account request with that email already exists.")
             if errors:
                 for error in errors:
                     flash(error, "error")
             else:
-                existing = get_db().execute(
-                    """
-                    SELECT id, is_verified, password_hash FROM visitors
-                    WHERE email = ? COLLATE NOCASE
-                    """,
-                    (values["email"],),
-                ).fetchone()
-                if existing and existing["is_verified"]:
-                    if check_password_hash(existing["password_hash"], password):
-                        session.clear()
-                        session["visitor_id"] = existing["id"]
-                        session["csrf_token"] = secrets.token_urlsafe(32)
-                        flash("Welcome back to EFVS.", "success")
-                        return redirect(url_for("visitor_home"))
-                    flash(
-                        "This email already has a visitor account. Enter its existing password to continue.",
-                        "error",
+                with db:
+                    db.execute(
+                        """
+                        INSERT INTO visitors
+                            (display_name, username, email, password_hash, is_verified,
+                                phone, location, role_label, created_at)
+                        VALUES (?, ?, ?, ?, 0, ?, ?, 'Visitor', ?)
+                        """,
+                        (
+                            values["display_name"],
+                            values["username"],
+                            values["email"],
+                            generate_password_hash(password),
+                            values["phone"],
+                            values["location"],
+                            datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        ),
                     )
-                else:
-                    with get_db() as db:
-                        if existing:
-                            db.execute(
-                                """
-                                UPDATE visitors SET display_name = ?, password_hash = ?,
-                                    is_verified = 1
-                                WHERE id = ?
-                                """,
-                                (
-                                    values["display_name"],
-                                    generate_password_hash(password),
-                                    existing["id"],
-                                ),
-                            )
-                            visitor_id = existing["id"]
-                        else:
-                            cursor = db.execute(
-                                """
-                                INSERT INTO visitors
-                                    (display_name, email, password_hash, is_verified, created_at)
-                                VALUES (?, ?, ?, 1, ?)
-                                """,
-                                (
-                                    values["display_name"],
-                                    values["email"],
-                                    generate_password_hash(password),
-                                    datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                ),
-                            )
-                            visitor_id = cursor.lastrowid
-                    session.clear()
-                    session["visitor_id"] = visitor_id
-                    session["csrf_token"] = secrets.token_urlsafe(32)
-                    flash("Registration complete. Welcome to EFVS.", "success")
-                    return redirect(url_for("visitor_home"))
+                session.clear()
+                session["csrf_token"] = secrets.token_urlsafe(32)
+                session["registration_pending_welcome"] = True
+                return redirect(url_for("welcome"))
         return render_template("register.html", values=values)
 
     @app.get("/visitor")
@@ -1114,34 +1158,53 @@ def create_app(test_config=None):
             ORDER BY display_name COLLATE NOCASE, id
             """
         ).fetchall()
-        pending_members = (
-            db.execute(
-                """
-                SELECT id, display_name, phone, email, location
-                FROM members WHERE registration_status = 'PENDING'
-                ORDER BY display_name COLLATE NOCASE, id
-                """
-            ).fetchall()
-            if g.member["is_record_manager"]
-            else []
-        )
-        pending_visitors = (
-            db.execute(
-                """
-                SELECT id, display_name, email, created_at
-                FROM visitors WHERE is_verified = 0
-                ORDER BY created_at, id
-                """
-            ).fetchall()
-            if g.member["is_record_manager"]
-            else []
-        )
+        return render_template("members.html", members=members)
+
+    @app.get("/visitors")
+    @login_required
+    @record_manager_required
+    def visitors_page():
+        db = get_db()
+        pending_visitors = db.execute(
+            """
+            SELECT id, display_name, username, email, phone, location, created_at
+            FROM visitors WHERE is_verified = 0
+            ORDER BY created_at, id
+            """
+        ).fetchall()
+        visitors = db.execute(
+            """
+            SELECT id, display_name, username, email, phone, location, role_label, created_at
+            FROM visitors WHERE is_verified = 1
+            ORDER BY display_name COLLATE NOCASE, id
+            """
+        ).fetchall()
         return render_template(
-            "members.html",
-            members=members,
-            pending_members=pending_members,
+            "visitors.html",
             pending_visitors=pending_visitors,
+            visitors=visitors,
         )
+
+    @app.post("/visitors/<int:visitor_id>/approve")
+    @login_required
+    @record_manager_required
+    def approve_visitor(visitor_id):
+        role_label = request.form.get("role_label", "").strip()
+        if not role_label or len(role_label) > 100:
+            flash("Enter a visitor role of 100 characters or fewer.", "error")
+            return redirect(url_for("visitors_page"))
+        with get_db() as db:
+            result = db.execute(
+                """
+                UPDATE visitors SET is_verified = 1, role_label = ?
+                WHERE id = ? AND is_verified = 0
+                """,
+                (role_label, visitor_id),
+            )
+        if result.rowcount != 1:
+            abort(404)
+        flash("Visitor registration approved.", "success")
+        return redirect(url_for("visitors_page"))
 
     @app.post("/members/<int:member_id>/approve-registration")
     @login_required
@@ -1187,7 +1250,21 @@ def create_app(test_config=None):
         if result.rowcount != 1:
             abort(404)
         flash("Pending visitor signup removed.", "success")
-        return redirect(url_for("members_page"))
+        return redirect(url_for("visitors_page"))
+
+    @app.post("/visitors/<int:visitor_id>/remove-approved")
+    @login_required
+    @record_manager_required
+    def remove_approved_visitor(visitor_id):
+        with get_db() as db:
+            result = db.execute(
+                "DELETE FROM visitors WHERE id = ? AND is_verified = 1",
+                (visitor_id,),
+            )
+        if result.rowcount != 1:
+            abort(404)
+        flash("Approved visitor removed.", "success")
+        return redirect(url_for("visitors_page"))
 
     @app.route("/members/add", methods=("GET", "POST"))
     @login_required
@@ -1195,9 +1272,15 @@ def create_app(test_config=None):
     def add_member():
         if request.method == "POST":
             values, errors = validate_member_form(password_required=True)
-            if get_db().execute(
-                "SELECT 1 FROM members WHERE username = ?", (values["username"],)
-            ).fetchone():
+            if (
+                get_db().execute(
+                    "SELECT 1 FROM members WHERE username = ?", (values["username"],)
+                ).fetchone()
+                or get_db().execute(
+                    "SELECT 1 FROM visitors WHERE username = ? COLLATE NOCASE",
+                    (values["username"],),
+                ).fetchone()
+            ):
                 errors.append("That username is already in use.")
             if errors:
                 for error in errors:
