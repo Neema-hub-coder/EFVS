@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · EFVS Limited Company{% endblock %}
+{% block content %}
+{% if unlocked %}
+  <section class="welcome-row compact">
+    <div>
+      <p class="eyebrow">PRIVATE COMPANY SPACE</p>
+      <h1>Company overview</h1>
+      <p class="muted">A visual snapshot of company funds, debts, plans, and activity.</p>
+    </div>
+    {% if can_manage_records %}
+      <a class="button button-muted" href="{{ url_for('manage_dashboard_password') }}">Change entrance password</a>
+    {% endif %}
+  </section>
+  <div class="dashboard-overview">
+    <section class="panel dashboard-chart-card" aria-labelledby="balances-chart-title">
+      <div class="section-heading">
+        <div><p class="eyebrow">FINANCIAL POSITION</p><h2 id="balances-chart-title">Funds and outstanding debts</h2></div>
+      </div>
+      <div class="dashboard-column-chart" role="group" aria-label="Percentage share of listed funds and outstanding debts">
+        <div class="dashboard-column-scale" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+        <div class="dashboard-column-plot" style="--column-count: {{ dashboard_data.finance_bars|length }}">
+          {% for bar in dashboard_data.finance_bars %}
+            <div class="dashboard-column">
+              <strong class="dashboard-column-value">{{ bar.percentage }}%</strong>
+              <div class="dashboard-column-track {{ bar.color }}" aria-hidden="true"><span class="dashboard-column-fill {{ bar.color }}" style="height: {{ bar.percentage }}%"></span></div>
+              <span class="dashboard-column-label">{{ bar.label }}</span>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+
+    <section class="panel dashboard-chart-card" aria-labelledby="goals-chart-title">
+      <div class="section-heading">
+        <div><p class="eyebrow">PLANS</p><h2 id="goals-chart-title">Goal progress</h2></div>
+      </div>
+      <div class="dashboard-column-chart" role="group" aria-label="Percentage share of goals by status">
+        <div class="dashboard-column-scale" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+        <div class="dashboard-column-plot" style="--column-count: {{ dashboard_data.goal_statuses|length }}">
+          {% for status in dashboard_data.goal_statuses %}
+            <div class="dashboard-column">
+              <strong class="dashboard-column-value">{{ status.percentage }}%</strong>
+              <div class="dashboard-column-track {{ status.color }}" aria-hidden="true"><span class="dashboard-column-fill {{ status.color }}" style="height: {{ status.percentage }}%"></span></div>
+              <span class="dashboard-column-label">{{ status.label }}</span>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel dashboard-chart-card dashboard-activity-card" aria-labelledby="activity-chart-title">
+    <div class="section-heading">
+      <div><p class="eyebrow">TEAM JOURNAL</p><h2 id="activity-chart-title">Company activity by month</h2></div>
+    </div>
+    <p class="muted dashboard-chart-caption">Each bar shows that month’s share of recorded activities over the latest six months.</p>
+    <div class="dashboard-column-chart" role="group" aria-label="Percentage share of activities by month over the latest six months">
+      <div class="dashboard-column-scale" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+      <div class="dashboard-column-plot" style="--column-count: {{ dashboard_data.activity_months|length }}">
+        {% for month in dashboard_data.activity_months %}
+          <div class="dashboard-column">
+            <strong class="dashboard-column-value">{{ month.percentage }}%</strong>
+            <div class="dashboard-column-track" style="--column-color: {{ month.color }}" aria-hidden="true"><span class="dashboard-column-fill" style="height: {{ month.percentage }}%; background: {{ month.color }}"></span></div>
+            <span class="dashboard-column-label">{{ month.label }}</span>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+{% elif password_is_set %}
+  <section class="auth-card">
+    <p class="eyebrow">PRIVATE COMPANY SPACE</p>
+    <h1>Enter the company entrance password</h1>
+    <p class="muted">This password protects the company dashboard and its financial and activity records.</p>
+    <form method="post" action="{{ url_for('unlock_company_dashboard') }}" class="stack-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Company entrance password
+        <div class="password-field">
+          <input id="password" type="password" name="password" autocomplete="current-password" required autofocus>
+          <button class="password-toggle" type="button" data-password-toggle aria-label="Show password" title="Show password" aria-controls="password">
+            <svg class="eye-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none">
+              <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.8"/>
+            </svg>
+            <svg class="eye-off-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none">
+              <path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a15.7 15.7 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7c1 0 1.9-.2 2.7-.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+      </label>
+      <button class="button button-primary" type="submit">Open dashboard</button>
+    </form>
+    {% if can_manage_records %}
+      <p class="registration-link"><a href="{{ url_for('manage_dashboard_password') }}">Set or change the company password</a></p>
+    {% endif %}
+  </section>
+{% elif can_manage_records %}
+  <section class="auth-card">
+    <p class="eyebrow">PRIVATE COMPANY SPACE</p>
+    <h1>Set the company entrance password</h1>
+    <p class="muted">Set a shared password before opening the private company dashboard. Only its password holders can enter.</p>
+    <a class="button button-primary" href="{{ url_for('manage_dashboard_password') }}">Set entrance password</a>
+  </section>
+{% else %}
+  <section class="auth-card">
+    <p class="eyebrow">PRIVATE COMPANY SPACE</p>
+    <h1>Dashboard access is not ready</h1>
+    <p class="muted">The records manager needs to set the company entrance password before members can open these private pages.</p>
+  </section>
+{% endif %}
+{% endblock %}

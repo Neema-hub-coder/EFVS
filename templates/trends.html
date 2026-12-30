@@ -8,6 +8,7 @@
     <p class="muted">Share news, opportunities, photos, and ideas that can help our projects, businesses, and community grow.</p>
   </div>
 </section>
+{% if current_member %}
 <section class="panel form-panel">
   <div class="section-heading"><div><p class="eyebrow">START A CONVERSATION</p><h2>Share a trend</h2></div></div>
   <form method="post" class="stack-form" enctype="multipart/form-data">
@@ -24,6 +25,7 @@
     <button class="button button-primary align-start" type="submit">Post to Trends</button>
   </form>
 </section>
+{% endif %}
 <section class="panel">
   <div class="section-heading">
     <div><p class="eyebrow">MEMBER UPDATES</p><h2>Latest trends</h2></div>
@@ -44,7 +46,7 @@
             <p class="trend-document"><a href="{{ url_for('trend_document_file', trend_id=post['id']) }}" target="_blank" rel="noopener">Read or download: {{ post['document_name'] }}</a></p>
           {% endif %}
           {% if post['updated_at'] != post['created_at'] %}<p class="trend-edited">Edited {{ post['updated_at'][:10] }}</p>{% endif %}
-          {% if post['member_id'] == current_member['id'] %}
+          {% if current_member and post['member_id'] == current_member['id'] %}
             <div class="record-actions">
               <a class="button button-small" href="{{ url_for('edit_trend', trend_id=post['id']) }}">Edit</a>
               <form method="post" action="{{ url_for('delete_trend', trend_id=post['id']) }}" onsubmit="return confirm('Delete this trend post?');">

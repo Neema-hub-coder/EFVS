@@ -20,13 +20,29 @@
           <a href="{{ url_for('about_us') }}">About us</a>
           <a href="{{ url_for('members_page') }}">Members</a>
           {% if can_manage_records %}<a href="{{ url_for('visitors_page') }}">Visitors</a>{% endif %}
-          <a href="{{ url_for('goals_page') }}">Our goals</a>
           <a href="{{ url_for('trends_page') }}">Trends</a>
-          <a href="{{ url_for('index') }}">Overview</a>
-          <a href="{{ url_for('savings_page') }}">Savings</a>
-          <a href="{{ url_for('outside_funds_page') }}">Outside funds</a>
-          <a href="{{ url_for('debts_page') }}">Debts</a>
-          <a href="{{ url_for('activities_page') }}">Activities</a>
+          <div class="dashboard-nav-row">
+            <a href="{{ url_for('company_dashboard') }}">Dashboard</a>
+            <details class="dashboard-shortcuts">
+              <summary aria-label="Show Dashboard pages" title="Show Dashboard pages">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                  <path d="m6 14 6-6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </summary>
+              <div class="dashboard-shortcuts-panel" aria-label="Dashboard pages">
+                {% if dashboard_unlocked %}
+                  <a href="{{ url_for('goals_page') }}">Our goals</a>
+                  <a href="{{ url_for('index') }}">Overview</a>
+                  <a href="{{ url_for('savings_page') }}">Savings</a>
+                  <a href="{{ url_for('outside_funds_page') }}">Outside funds</a>
+                  <a href="{{ url_for('debts_page') }}">Debts</a>
+                  <a href="{{ url_for('activities_page') }}">Activities</a>
+                {% else %}
+                  <p class="dashboard-shortcuts-locked">Unlock Dashboard to view these pages.</p>
+                {% endif %}
+              </div>
+            </details>
+          </div>
         </nav>
         <div class="account">
           <span>{{ current_member['display_name'] }}</span>
@@ -36,6 +52,34 @@
           </form>
         </div>
       {% elif current_visitor %}
+        <nav class="main-nav" aria-label="Main navigation">
+          <a href="{{ url_for('about_us') }}">About us</a>
+          <a href="{{ url_for('members_page') }}">Members</a>
+          <a href="{{ url_for('visitor_home') }}">Visitors</a>
+          <a href="{{ url_for('trends_page') }}">Trends</a>
+          <div class="dashboard-nav-row">
+            <a href="{{ url_for('company_dashboard') }}">Dashboard</a>
+            <details class="dashboard-shortcuts">
+              <summary aria-label="Show Dashboard pages" title="Show Dashboard pages">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                  <path d="m6 14 6-6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </summary>
+              <div class="dashboard-shortcuts-panel" aria-label="Dashboard pages">
+                {% if dashboard_unlocked %}
+                  <a href="{{ url_for('goals_page') }}">Our goals</a>
+                  <a href="{{ url_for('index') }}">Overview</a>
+                  <a href="{{ url_for('savings_page') }}">Savings</a>
+                  <a href="{{ url_for('outside_funds_page') }}">Outside funds</a>
+                  <a href="{{ url_for('debts_page') }}">Debts</a>
+                  <a href="{{ url_for('activities_page') }}">Activities</a>
+                {% else %}
+                  <p class="dashboard-shortcuts-locked">Unlock Dashboard to view these pages.</p>
+                {% endif %}
+              </div>
+            </details>
+          </div>
+        </nav>
         <div class="visitor-account">
           <span>{{ current_visitor['display_name'] }} · {{ current_visitor['role_label'] }}</span>
           <form action="{{ url_for('visitor_logout') }}" method="post">

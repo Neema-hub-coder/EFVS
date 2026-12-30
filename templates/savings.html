@@ -4,7 +4,7 @@
 <section class="welcome-row compact">
   <div><p class="eyebrow">CONTRIBUTION LEDGER</p><h1>Savings</h1><p class="muted">Record payments and keep a reviewable history of every contribution.</p></div>
 </section>
-{% if not show_archived %}
+{% if not show_archived and current_member %}
 <section class="panel form-panel" id="add-savings">
   <div class="section-heading"><div><p class="eyebrow">NEW ENTRY</p><h2>Record a payment</h2></div></div>
   <form method="post" class="inline-form">
@@ -32,7 +32,7 @@
           <td>
             <span class="badge badge-{{ entry['status']|lower }}">{{ entry['status']|title }}</span>
             {% if entry['status'] == 'PENDING' and not show_archived %}
-              {% set can_review = current_member['is_approver'] %}
+              {% set can_review = current_member and current_member['is_approver'] %}
               {% if can_review %}
                 <form class="review-form" method="post" action="{{ url_for('saving_decision', saving_id=entry['id']) }}">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -48,7 +48,7 @@
           <td>
             {% if show_archived %}
               <div class="record-actions">
-                {% if current_member['is_approver'] %}
+                {% if current_member and current_member['is_approver'] %}
                   <form method="post" action="{{ url_for('restore_saving', saving_id=entry['id']) }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <button class="button button-small" type="submit">Restore</button>
@@ -59,7 +59,7 @@
                   <button class="button button-small button-muted" type="submit">Delete</button>
                 </form>
               </div>
-            {% elif entry['status'] == 'PENDING' and (not current_member['is_approver'] or entry['member_id'] == current_member['id']) %}
+            {% elif current_member and entry['status'] == 'PENDING' and (not current_member['is_approver'] or entry['member_id'] == current_member['id']) %}
               <div class="record-actions">
                 <a class="button button-small" href="{{ url_for('edit_saving', saving_id=entry['id']) }}">Edit</a>
                 <form method="post" action="{{ url_for('archive_saving', saving_id=entry['id']) }}">

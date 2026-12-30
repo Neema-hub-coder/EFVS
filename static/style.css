@@ -25,8 +25,21 @@ a:hover { color: var(--green-dark); }
 .brand small { display: block; margin-top: 1px; color: #819087; font: 600 9px "Segoe UI", Arial, sans-serif; letter-spacing: 1.7px; }
 .brand-mark { width: 36px; height: 36px; display: block; flex: 0 0 36px; }
 .main-nav { display: flex; flex-direction: column; gap: 5px; }
+.topbar .main-nav { flex-direction: row; flex-wrap: wrap; gap: 5px; }
 .main-nav a { min-height: 43px; display: flex; align-items: center; padding: 0 12px; border-radius: 8px; color: #66746d; font-size: 13px; font-weight: 600; }
 .main-nav a:hover { color: var(--green); background: var(--mint); }
+.dashboard-nav-row { position: relative; display: block; }
+.topbar .dashboard-nav-row { flex: 1 0 100%; }
+.dashboard-shortcuts { display: block; }
+.dashboard-shortcuts summary { position: absolute; top: 0; right: 3px; width: 36px; height: 43px; display: grid; place-items: center; border-radius: 8px; color: #66746d; cursor: pointer; list-style: none; }
+.dashboard-shortcuts summary::-webkit-details-marker { display: none; }
+.dashboard-shortcuts summary:hover, .dashboard-shortcuts[open] summary { background: var(--mint); color: var(--green); }
+.dashboard-shortcuts summary:focus-visible { outline: 2px solid #69a18b; outline-offset: 1px; }
+.dashboard-shortcuts summary svg { width: 19px; height: 19px; }
+.dashboard-shortcuts[open] summary svg { transform: rotate(180deg); }
+.dashboard-shortcuts-panel { position: static; width: 100%; max-height: 180px; overflow-y: auto; overscroll-behavior: contain; margin-top: 5px; padding: 6px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); box-shadow: 0 12px 30px #153f351f; scrollbar-gutter: stable; }
+.main-nav .dashboard-shortcuts-panel a { min-height: 36px; padding: 0 9px; border-radius: 6px; font-size: 12px; }
+.dashboard-shortcuts-locked { margin: 0; padding: 8px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .account { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: auto; padding: 18px 6px 0; border-top: 1px solid var(--line); font-size: 12px; font-weight: 600; }
 .account > span { overflow-wrap: anywhere; }
 .account small { display: block; margin-top: 3px; color: var(--green); font-size: 9px; letter-spacing: 1px; }
@@ -83,6 +96,33 @@ h2 { margin-bottom: 0; font-size: 19px; letter-spacing: -.4px; }
 .stat-card .stat-word { font-size: 18px; }
 .stat-card small { color: #919b95; font-size: 10px; }
 .content-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+.dashboard-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; }
+.dashboard-chart-card { min-width: 0; margin-bottom: 0; }
+.dashboard-chart-card .section-heading { margin-bottom: 22px; }
+.dashboard-column-chart { display: grid; grid-template-columns: 35px minmax(0, 1fr); gap: 8px; }
+.dashboard-column-scale { height: 214px; display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; padding: 16px 0 34px; color: var(--muted); font-size: 9px; }
+.dashboard-column-plot { position: relative; height: 214px; display: grid; grid-template-columns: repeat(var(--column-count, 4), minmax(0, 1fr)); gap: 8px; border-bottom: 1px solid var(--line); }
+.dashboard-column-plot::before { position: absolute; inset: 16px 0 34px; z-index: 0; background-image: linear-gradient(to bottom, #e6ebe7 1px, transparent 1px); background-size: 100% 25%; content: ""; }
+.dashboard-column { min-width: 0; z-index: 1; display: grid; grid-template-rows: 16px minmax(0, 1fr) 34px; text-align: center; }
+.dashboard-column-value { color: var(--ink); font-size: 10px; line-height: 16px; white-space: nowrap; }
+.dashboard-column-track { width: min(72%, 60px); height: 100%; display: flex; align-items: flex-end; justify-self: center; overflow: hidden; border-radius: 5px 5px 0 0; background: color-mix(in srgb, var(--column-color) 14%, white); }
+.dashboard-column-fill { width: 100%; display: block; min-height: 0; border-radius: 4px 4px 0 0; }
+.dashboard-column-label { align-self: center; overflow-wrap: anywhere; color: var(--muted); font-size: 9px; line-height: 1.15; }
+.dashboard-column-track.fund-savings { --column-color: #1c5947; background: #e0eee6; }
+.dashboard-column-track.fund-outside { --column-color: #d29e4a; background: #f7edda; }
+.dashboard-column-track.debt-receivable { --column-color: #5b8ac4; background: #e1eaf5; }
+.dashboard-column-track.debt-payable { --column-color: #c66b75; background: #f5e3e5; }
+.dashboard-column-fill.fund-savings { background: #1c5947; }
+.dashboard-column-fill.fund-outside, .dashboard-column-fill.goal-in-progress { background: #d29e4a; }
+.dashboard-column-fill.debt-receivable { background: #5b8ac4; }
+.dashboard-column-fill.debt-payable { background: #c66b75; }
+.dashboard-column-track.goal-planned { --column-color: #7a91b6; background: #e1eaf5; }
+.dashboard-column-track.goal-in-progress { --column-color: #d29e4a; background: #f7edda; }
+.dashboard-column-track.goal-completed { --column-color: #4b9d91; background: #e0eee6; }
+.dashboard-column-fill.goal-planned { background: #7a91b6; }
+.dashboard-column-fill.goal-completed { background: #4b9d91; }
+.dashboard-chart-caption { margin: -8px 0 16px; font-size: 11px; }
+.dashboard-activity-card { margin-top: 16px; }
 .about-hero { display: grid; grid-template-columns: 1.15fr .85fr; align-items: center; gap: 28px; padding: 28px; }
 .about-hero p:not(.eyebrow) { color: #66746d; font-size: 13px; line-height: 1.8; }
 .about-hero img { display: block; width: 100%; border-radius: 12px; }
@@ -233,6 +273,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--green); }
   .page { padding-top: 28px; }
   .app-layout:not(.public-layout) .page { padding-top: 18px; }
   .content-grid { grid-template-columns: 1fr; gap: 0; }
+  .dashboard-overview { grid-template-columns: 1fr; gap: 10px; }
   .about-hero { grid-template-columns: 1fr; gap: 18px; padding: 20px; }
   .member-grid { grid-template-columns: 1fr; }
   .debt-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -247,6 +288,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--green); }
   .inline-form label { min-width: 0; }
   .inline-form .button { align-self: flex-start; }
   .panel { padding: 18px 16px; }
+}
+@media (max-width: 540px) {
+  .dashboard-column-chart { grid-template-columns: 29px minmax(0, 1fr); gap: 4px; }
+  .dashboard-column-plot { gap: 4px; }
+  .dashboard-column-label { font-size: 8px; }
 }
 @media (max-width: 460px) {
   .page { width: calc(100% - 28px); }

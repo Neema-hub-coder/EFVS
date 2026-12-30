@@ -55,6 +55,12 @@ CREATE TABLE IF NOT EXISTS visitors (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS dashboard_access (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    password_hash TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK (version > 0)
+);
+
 CREATE TABLE IF NOT EXISTS savings (
     id INTEGER PRIMARY KEY,
     member_id INTEGER NOT NULL REFERENCES members(id),
@@ -317,6 +323,37 @@ def create_app(test_config=None):
     def setup_complete():
         return get_db().execute("SELECT EXISTS(SELECT 1 FROM members)").fetchone()[0]
 
+    def is_company_data_path(path):
+        private_roots = (
+            "/goals",
+            "/savings",
+            "/outside-funds",
+            "/debts",
+            "/activities",
+        )
+        return path == "/" or any(
+            path == root or path.startswith(f"{root}/") for root in private_roots
+        )
+
+    visitor_public_endpoints = {
+        "about_us",
+        "company_dashboard",
+        "index",
+        "members_page",
+        "trend_document_file",
+        "trend_photo_file",
+        "trends_page",
+        "visitor_home",
+    }
+    visitor_dashboard_view_endpoints = {
+        "activities_page",
+        "debts_page",
+        "goals_page",
+        "index",
+        "outside_funds_page",
+        "savings_page",
+    }
+
     @app.before_request
     def prepare_request():
         if "csrf_token" not in session:
@@ -349,15 +386,37 @@ def create_app(test_config=None):
             else None
         )
         g.visitor = visitor
-        if visitor is not None and request.endpoint not in {
-            "static",
-            "index",
-            "visitor_home",
-            "visitor_logout",
-            "login",
-            "register",
-        }:
-            return redirect(url_for("visitor_home"))
+        g.dashboard_unlocked = False
+        if member is not None or visitor is not None:
+            dashboard_access = get_db().execute(
+                "SELECT version FROM dashboard_access WHERE id = 1"
+            ).fetchone()
+            if (
+                dashboard_access
+                and session.get("dashboard_access_version") == dashboard_access["version"]
+            ):
+                g.dashboard_unlocked = True
+            else:
+                session.pop("dashboard_access_version", None)
+        if visitor is not None:
+            if request.endpoint in {"visitor_logout", "unlock_company_dashboard"}:
+                if request.method != "POST":
+                    abort(405)
+            elif request.endpoint in visitor_public_endpoints:
+                if request.method != "GET":
+                    abort(403)
+            elif (
+                g.dashboard_unlocked
+                and request.endpoint in visitor_dashboard_view_endpoints
+                and request.method == "GET"
+            ):
+                pass
+            elif is_company_data_path(request.path) and not g.dashboard_unlocked:
+                return redirect(url_for("company_dashboard"))
+            elif is_company_data_path(request.path):
+                abort(403)
+            else:
+                return redirect(url_for("visitor_home"))
         if (
             member is not None
             and not session.get("welcome_seen")
@@ -365,6 +424,12 @@ def create_app(test_config=None):
         ):
             session["welcome_pending"] = True
             return redirect(url_for("welcome"))
+        if (
+            member is not None
+            and is_company_data_path(request.path)
+            and not g.dashboard_unlocked
+        ):
+            return redirect(url_for("company_dashboard"))
 
     @app.context_processor
     def inject_template_values():
@@ -375,6 +440,7 @@ def create_app(test_config=None):
                 getattr(g, "member", None)
                 and g.member["is_record_manager"]
             ),
+            "dashboard_unlocked": getattr(g, "dashboard_unlocked", False),
             "csrf_token": session.get("csrf_token", ""),
         }
 
@@ -382,7 +448,23 @@ def create_app(test_config=None):
         @wraps(view)
         def wrapped(*args, **kwargs):
             if getattr(g, "visitor", None):
-                return redirect(url_for("visitor_home"))
+                if (
+                    request.method == "GET"
+                    and request.endpoint in visitor_public_endpoints
+                ):
+                    return view(*args, **kwargs)
+                if (
+                    request.method == "GET"
+                    and g.dashboard_unlocked
+                    and request.endpoint in visitor_dashboard_view_endpoints
+                ):
+                    return view(*args, **kwargs)
+                if (
+                    request.method == "POST"
+                    and request.endpoint == "unlock_company_dashboard"
+                ):
+                    return view(*args, **kwargs)
+                abort(403)
             if not getattr(g, "member", None):
                 return redirect(url_for("login"))
             return view(*args, **kwargs)
@@ -638,13 +720,230 @@ def create_app(test_config=None):
             return False
         return True
 
+    @app.get("/dashboard")
+    @login_required
+    def company_dashboard():
+        password_is_set = (
+            get_db().execute(
+                "SELECT 1 FROM dashboard_access WHERE id = 1"
+            ).fetchone()
+            is not None
+        )
+        dashboard_data = None
+        if g.dashboard_unlocked:
+            db = get_db()
+            funds = db.execute(
+                """
+                SELECT
+                    COALESCE((
+                        SELECT SUM(amount) FROM savings
+                        WHERE status = 'APPROVED' AND deleted_at IS NULL
+                    ), 0) AS savings_total,
+                    COALESCE((
+                        SELECT SUM(amount) FROM outside_funds
+                        WHERE deleted_at IS NULL
+                    ), 0) AS outside_total
+                """
+            ).fetchone()
+            debt_balances = db.execute(
+                """
+                SELECT d.direction,
+                    SUM(d.amount - COALESCE(r.repaid_total, 0)) AS balance
+                FROM debts d
+                LEFT JOIN (
+                    SELECT debt_id, SUM(amount) AS repaid_total
+                    FROM debt_repayments
+                    GROUP BY debt_id
+                ) r ON r.debt_id = d.id
+                WHERE d.deleted_at IS NULL
+                GROUP BY d.direction
+                """
+            ).fetchall()
+            balances_by_direction = {"LENT": 0, "BORROWED": 0}
+            for debt in debt_balances:
+                balances_by_direction[debt["direction"]] = debt["balance"]
+
+            savings_total = funds["savings_total"]
+            outside_total = funds["outside_total"]
+            finance_bars = [
+                {
+                    "label": "Approved savings",
+                    "amount": savings_total,
+                    "color": "fund-savings",
+                },
+                {
+                    "label": "Outside funds",
+                    "amount": outside_total,
+                    "color": "fund-outside",
+                },
+                {
+                    "label": "Owed to EFVS",
+                    "amount": balances_by_direction["LENT"],
+                    "color": "debt-receivable",
+                },
+                {
+                    "label": "EFVS owes",
+                    "amount": balances_by_direction["BORROWED"],
+                    "color": "debt-payable",
+                },
+            ]
+            finance_total = sum(bar["amount"] for bar in finance_bars)
+            for bar in finance_bars:
+                bar["percentage"] = (
+                    round(bar["amount"] * 100 / finance_total, 1)
+                    if finance_total
+                    else 0
+                )
+
+            goal_counts = {
+                row["status"]: row["count"]
+                for row in db.execute(
+                    "SELECT status, COUNT(*) AS count FROM goals GROUP BY status"
+                )
+            }
+            goal_statuses = [
+                {
+                    "label": label,
+                    "count": goal_counts.get(status, 0),
+                    "color": f"goal-{status.lower().replace('_', '-')}",
+                }
+                for status, label in GOAL_STATUSES
+            ]
+            goal_total = sum(status["count"] for status in goal_statuses)
+            for status in goal_statuses:
+                status["percentage"] = (
+                    round(status["count"] * 100 / goal_total, 1)
+                    if goal_total
+                    else 0
+                )
+
+            today = date.today()
+            activity_colors = (
+                "#1c5947",
+                "#d29e4a",
+                "#5b8ac4",
+                "#c66b75",
+                "#8b70b7",
+                "#4b9d91",
+            )
+            activity_months = []
+            for months_ago in range(5, -1, -1):
+                month_index = today.year * 12 + today.month - 1 - months_ago
+                year, month_index = divmod(month_index, 12)
+                month_start = date(year, month_index + 1, 1)
+                activity_months.append(
+                    {
+                        "key": month_start.strftime("%Y-%m"),
+                        "label": month_start.strftime("%b %y"),
+                        "color": activity_colors[
+                            len(activity_months) % len(activity_colors)
+                        ],
+                    }
+                )
+
+            first_activity_month = activity_months[0]["key"] + "-01"
+            activity_counts = {
+                row["month"]: row["activity_count"]
+                for row in db.execute(
+                    """
+                    SELECT substr(activity_on, 1, 7) AS month, COUNT(*) AS activity_count
+                    FROM activities
+                    WHERE deleted_at IS NULL AND activity_on >= ? AND activity_on <= ?
+                    GROUP BY substr(activity_on, 1, 7)
+                    """,
+                    (first_activity_month, today.isoformat()),
+                )
+            }
+            activity_total = sum(activity_counts.values())
+            for month in activity_months:
+                month["percentage"] = (
+                    round(
+                        activity_counts.get(month["key"], 0) * 100 / activity_total,
+                        1,
+                    )
+                    if activity_total
+                    else 0
+                )
+
+            dashboard_data = {
+                "finance_bars": finance_bars,
+                "goal_statuses": goal_statuses,
+                "activity_months": activity_months,
+            }
+        return render_template(
+            "company_dashboard.html",
+            password_is_set=password_is_set,
+            unlocked=g.dashboard_unlocked,
+            dashboard_data=dashboard_data,
+        )
+
+    @app.post("/dashboard/unlock")
+    @login_required
+    def unlock_company_dashboard():
+        access = get_db().execute(
+            "SELECT password_hash, version FROM dashboard_access WHERE id = 1"
+        ).fetchone()
+        password = request.form.get("password", "")
+        if access and check_password_hash(access["password_hash"], password):
+            session["dashboard_access_version"] = access["version"]
+            flash("Company dashboard unlocked.", "success")
+        else:
+            flash("The company entrance password is incorrect.", "error")
+        return redirect(url_for("company_dashboard"))
+
+    @app.route("/dashboard/password", methods=("GET", "POST"))
+    @login_required
+    @record_manager_required
+    def manage_dashboard_password():
+        password_is_set = (
+            get_db().execute(
+                "SELECT 1 FROM dashboard_access WHERE id = 1"
+            ).fetchone()
+            is not None
+        )
+        if request.method == "POST":
+            new_password = request.form.get("new_password", "")
+            confirm_password = request.form.get("confirm_password", "")
+            if not 12 <= len(new_password) <= 128:
+                flash("Use a company entrance password from 12 to 128 characters.", "error")
+            elif new_password != confirm_password:
+                flash("The company entrance passwords do not match.", "error")
+            else:
+                with get_db() as db:
+                    access = db.execute(
+                        "SELECT version FROM dashboard_access WHERE id = 1"
+                    ).fetchone()
+                    version = access["version"] + 1 if access else 1
+                    db.execute(
+                        """
+                        INSERT INTO dashboard_access (id, password_hash, version)
+                        VALUES (1, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            password_hash = excluded.password_hash,
+                            version = excluded.version
+                        """,
+                        (generate_password_hash(new_password), version),
+                    )
+                session["dashboard_access_version"] = version
+                flash(
+                    "Company entrance password changed."
+                    if password_is_set
+                    else "Company entrance password set.",
+                    "success",
+                )
+                return redirect(url_for("company_dashboard"))
+        return render_template(
+            "dashboard_password.html",
+            password_is_set=password_is_set,
+        )
+
     @app.route("/")
     def index():
         if not setup_complete():
             return redirect(url_for("setup"))
-        if g.visitor:
+        if g.visitor and not g.dashboard_unlocked:
             return redirect(url_for("visitor_home"))
-        if not g.member:
+        if not g.member and not g.visitor:
             return redirect(url_for("login"))
         db = get_db()
         totals = db.execute(

@@ -2,12 +2,16 @@ import io
 import tempfile
 import sqlite3
 import unittest
+from datetime import date
 from pathlib import Path
 
 from app import create_app
+from werkzeug.security import generate_password_hash
 
 
 class CooperativeAppTests(unittest.TestCase):
+    dashboard_password = "company-test-entrance-password"
+
     def setUp(self):
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.app = create_app(
@@ -21,6 +25,18 @@ class CooperativeAppTests(unittest.TestCase):
         self.client = self.app.test_client()
         self._setup_members()
         self.member_ids = self._member_ids()
+        connection = sqlite3.connect(self.app.config["DATABASE"])
+        try:
+            connection.execute(
+                """
+                INSERT INTO dashboard_access (id, password_hash, version)
+                VALUES (1, ?, 1)
+                """,
+                (generate_password_hash(self.dashboard_password),),
+            )
+            connection.commit()
+        finally:
+            connection.close()
 
     def tearDown(self):
         self.temporary_directory.cleanup()
@@ -83,6 +99,15 @@ class CooperativeAppTests(unittest.TestCase):
                 data={"csrf_token": token},
                 follow_redirects=True,
             )
+        if b"Enter the company entrance password" in response.data:
+            response = self.client.post(
+                "/dashboard/unlock",
+                data={
+                    "csrf_token": self._csrf(),
+                    "password": self.dashboard_password,
+                },
+                follow_redirects=True,
+            )
         return response
 
     def _request_member_account(
@@ -141,8 +166,9 @@ class CooperativeAppTests(unittest.TestCase):
         nav_order = [
             dashboard.data.index(b'href="/about">About us'),
             dashboard.data.index(b'href="/members">Members'),
-            dashboard.data.index(b'href="/goals">Our goals'),
             dashboard.data.index(b'href="/trends">Trends'),
+            dashboard.data.index(b'href="/dashboard">Dashboard'),
+            dashboard.data.index(b'href="/goals">Our goals'),
             dashboard.data.index(b'href="/">Overview'),
             dashboard.data.index(b'href="/savings">Savings'),
             dashboard.data.index(b'href="/outside-funds">Outside funds'),
@@ -150,7 +176,330 @@ class CooperativeAppTests(unittest.TestCase):
             dashboard.data.index(b'href="/activities">Activities'),
         ]
         self.assertEqual(nav_order, sorted(nav_order))
+        self.assertIn(b'<details class="dashboard-shortcuts">', dashboard.data)
+        self.assertIn(b'aria-label="Show Dashboard pages"', dashboard.data)
+        self.assertIn(b'class="dashboard-shortcuts-panel"', dashboard.data)
+        self.assertLess(
+            dashboard.data.index(b'href="/dashboard">Dashboard'),
+            dashboard.data.index(b'class="dashboard-shortcuts-panel"'),
+        )
         self.assertIn(b'data-history-back', dashboard.data)
+
+    def test_company_dashboard_renders_read_only_charts_from_active_records(self):
+        self._login("fidelia", "long-password-one")
+        connection = sqlite3.connect(self.app.config["DATABASE"])
+        try:
+            member_id = self.member_ids["fidelia"]
+            connection.execute(
+                """
+                INSERT INTO savings (member_id, amount, paid_on, status)
+                VALUES (?, 70000, '2026-12-01', 'APPROVED')
+                """,
+                (member_id,),
+            )
+            connection.execute(
+                """
+                INSERT INTO savings (member_id, amount, paid_on, status)
+                VALUES (?, 5000, '2026-12-02', 'PENDING')
+                """,
+                (member_id,),
+            )
+            connection.execute(
+                """
+                INSERT INTO outside_funds (amount, received_on, source, created_by, created_at)
+                VALUES (30000, '2026-12-01', 'Grant', ?, '2026-12-01')
+                """,
+                (member_id,),
+            )
+            connection.execute(
+                """
+                INSERT INTO debts
+                    (direction, person_name, received_on, amount, repay_by, created_by, created_at)
+                VALUES
+                    ('LENT', 'Partner', '2026-12-01', 20000, '2027-01-01', ?, '2026-12-01'),
+                    ('BORROWED', 'Supplier', '2026-12-01', 10000, '2027-01-01', ?, '2026-12-01')
+                """,
+                (member_id, member_id),
+            )
+            connection.execute(
+                """
+                INSERT INTO debt_repayments (debt_id, amount, paid_on, created_by, created_at)
+                SELECT id, 5000, '2026-12-10', ?, '2026-12-10'
+                FROM debts WHERE person_name = 'Partner'
+                """,
+                (member_id,),
+            )
+            connection.executemany(
+                """
+                INSERT INTO goals (title, target_date, status, created_by, created_at)
+                VALUES (?, '2027-06-30', ?, ?, '2026-12-01')
+                """,
+                [
+                    ("Planned goal", "PLANNED", member_id),
+                    ("In progress goal", "IN_PROGRESS", member_id),
+                    ("Completed goal", "COMPLETED", member_id),
+                ],
+            )
+            activity_date = date.today().isoformat()
+            connection.execute(
+                """
+                INSERT INTO activities (activity_on, description, created_by, created_at)
+                VALUES (?, 'Monthly meeting', ?, ?)
+                """,
+                (activity_date, member_id, activity_date),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        response = self.client.get("/dashboard")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Funds and outstanding debts", response.data)
+        self.assertIn(b"56.0%", response.data)
+        self.assertIn(b"24.0%", response.data)
+        self.assertIn(b"12.0%", response.data)
+        self.assertIn(b"8.0%", response.data)
+        self.assertIn(b"33.3%", response.data)
+        self.assertIn(b"Company activity by month", response.data)
+        self.assertIn(b"100.0%", response.data)
+        self.assertIn(b"dashboard-column-plot", response.data)
+        self.assertIn(b"latest six months", response.data)
+        self.assertNotIn(b"conic-gradient(", response.data)
+        self.assertNotIn(b"RWF", response.data)
+        self.assertNotIn(b" total", response.data)
+        self.assertIn(b"Goal progress", response.data)
+        self.assertNotIn(b'class="dashboard-link"', response.data)
+
+    def test_company_pages_require_the_shared_dashboard_password_until_signout(self):
+        self._login("elisa", "long-password-three")
+        with self.client.session_transaction() as browser_session:
+            browser_session.pop("dashboard_access_version", None)
+
+        for path in (
+            "/",
+            "/goals",
+            "/savings",
+            "/outside-funds",
+            "/debts",
+            "/activities",
+            "/goals/add",
+        ):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 302, path)
+            self.assertEqual(response.headers["Location"], "/dashboard", path)
+
+        locked_dashboard = self.client.get("/dashboard")
+        self.assertIn(b"Enter the company entrance password", locked_dashboard.data)
+        self.assertNotIn(b'href="/savings">Savings', locked_dashboard.data)
+        self.assertIn(b'id="password" type="password" name="password"', locked_dashboard.data)
+        self.assertIn(b'data-password-toggle', locked_dashboard.data)
+        self.assertIn(b'aria-label="Show password"', locked_dashboard.data)
+        wrong_password = self.client.post(
+            "/dashboard/unlock",
+            data={
+                "csrf_token": self._csrf(),
+                "password": "not-the-company-password",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"company entrance password is incorrect", wrong_password.data)
+
+        unlocked = self.client.post(
+            "/dashboard/unlock",
+            data={
+                "csrf_token": self._csrf(),
+                "password": self.dashboard_password,
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Dashboard", unlocked.data)
+        for path in (
+            "/",
+            "/goals",
+            "/savings",
+            "/outside-funds",
+            "/debts",
+            "/activities",
+        ):
+            self.assertEqual(self.client.get(path).status_code, 200, path)
+
+        self.client.post("/logout", data={"csrf_token": self._csrf()})
+        response = self.client.post(
+            "/login",
+            data={
+                "csrf_token": self._csrf(),
+                "username": "elisa",
+                "password": "long-password-three",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Continue to your workspace", response.data)
+        relogged = self.client.post(
+            "/welcome/continue",
+            data={"csrf_token": self._csrf()},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Enter the company entrance password", relogged.data)
+
+    def test_approved_visitors_get_public_pages_and_password_gated_read_only_dashboard(self):
+        connection = sqlite3.connect(self.app.config["DATABASE"])
+        try:
+            connection.execute(
+                """
+                INSERT INTO visitors
+                    (display_name, username, email, password_hash, is_verified,
+                        role_label, created_at)
+                VALUES (?, ?, ?, ?, 1, ?, ?)
+                """,
+                (
+                    "Public Visitor",
+                    "publicvisitor",
+                    "public@example.test",
+                    generate_password_hash("public-visitor-password"),
+                    "Community guest",
+                    "2026-12-30T00:00:00+00:00",
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        signed_in = self.client.post(
+            "/login",
+            data={
+                "csrf_token": self._csrf(),
+                "username": "publicvisitor",
+                "password": "public-visitor-password",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Welcome, Public Visitor", signed_in.data)
+        for path in ("/about", "/members", "/trends", "/visitor"):
+            self.assertEqual(self.client.get(path).status_code, 200, path)
+        self.assertIn(b'href="/visitor">Visitors</a>', signed_in.data)
+        self.assertIn(b'href="/dashboard">Dashboard</a>', signed_in.data)
+        self.assertNotIn(b"Share a trend", self.client.get("/trends").data)
+        self.assertEqual(self.client.get("/visitors").headers["Location"], "/visitor")
+
+        locked_dashboard = self.client.get("/dashboard")
+        self.assertIn(b"Enter the company entrance password", locked_dashboard.data)
+        self.assertEqual(self.client.get("/goals").headers["Location"], "/dashboard")
+        wrong_password = self.client.post(
+            "/dashboard/unlock",
+            data={"csrf_token": self._csrf(), "password": "incorrect-password"},
+            follow_redirects=True,
+        )
+        self.assertIn(b"company entrance password is incorrect", wrong_password.data)
+        unlocked = self.client.post(
+            "/dashboard/unlock",
+            data={
+                "csrf_token": self._csrf(),
+                "password": self.dashboard_password,
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Dashboard", unlocked.data)
+
+        for path in (
+            "/",
+            "/goals",
+            "/savings",
+            "/outside-funds",
+            "/debts",
+            "/activities",
+        ):
+            self.assertEqual(self.client.get(path).status_code, 200, path)
+        self.assertIn(b"Good day, Public Visitor", self.client.get("/").data)
+        self.assertNotIn(b"Record a payment", self.client.get("/savings").data)
+        self.assertNotIn(b"Record outside money", self.client.get("/outside-funds").data)
+        self.assertNotIn(b"Record an activity", self.client.get("/activities").data)
+        self.assertEqual(self.client.get("/goals/add").status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                "/savings",
+                data={
+                    "csrf_token": self._csrf(),
+                    "amount": "5000",
+                    "paid_on": "2026-12-30",
+                },
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/trends",
+                data={"csrf_token": self._csrf(), "content": "Visitor write attempt"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get("/dashboard/password").headers["Location"],
+            "/visitor",
+        )
+
+    def test_only_records_manager_can_set_or_change_password_and_changes_revoke_old_access(self):
+        self._login("elisa", "long-password-three")
+        self.assertEqual(self.client.get("/dashboard/password").status_code, 403)
+
+        self._login("fidelia", "long-password-one")
+        connection = sqlite3.connect(self.app.config["DATABASE"])
+        try:
+            connection.execute("DELETE FROM dashboard_access WHERE id = 1")
+            connection.commit()
+        finally:
+            connection.close()
+        setup_page = self.client.get("/dashboard")
+        self.assertIn(b"Set the company entrance password", setup_page.data)
+        response = self.client.post(
+            "/dashboard/password",
+            data={
+                "csrf_token": self._csrf(),
+                "new_password": "short",
+                "confirm_password": "short",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"12 to 128 characters", response.data)
+
+        first_password = "first-company-entrance-password"
+        set_password = self.client.post(
+            "/dashboard/password",
+            data={
+                "csrf_token": self._csrf(),
+                "new_password": first_password,
+                "confirm_password": first_password,
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Company entrance password set", set_password.data)
+        self.assertIn(b"Our goals", set_password.data)
+
+        second_password = "second-company-entrance-password"
+        changed = self.client.post(
+            "/dashboard/password",
+            data={
+                "csrf_token": self._csrf(),
+                "new_password": second_password,
+                "confirm_password": second_password,
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Company entrance password changed", changed.data)
+        with self.client.session_transaction() as browser_session:
+            browser_session["dashboard_access_version"] = 1
+        self.assertEqual(self.client.get("/goals").headers["Location"], "/dashboard")
+        rejected_old_password = self.client.post(
+            "/dashboard/unlock",
+            data={"csrf_token": self._csrf(), "password": first_password},
+            follow_redirects=True,
+        )
+        self.assertIn(b"company entrance password is incorrect", rejected_old_password.data)
+        accepted_new_password = self.client.post(
+            "/dashboard/unlock",
+            data={"csrf_token": self._csrf(), "password": second_password},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Our goals", accepted_new_password.data)
 
     def test_only_fidelia_can_manage_goals_and_all_members_can_view_them(self):
         goal_data = {
@@ -285,7 +634,8 @@ class CooperativeAppTests(unittest.TestCase):
             follow_redirects=True,
         )
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Total funds on account", response.data)
+        self.assertIn(b"Enter the company entrance password", response.data)
+        self.assertNotIn(b"Total funds on account", response.data)
 
         with self.client.session_transaction() as browser_session:
             browser_session.pop("welcome_seen", None)
@@ -584,7 +934,7 @@ class CooperativeAppTests(unittest.TestCase):
         self.assertIn(b"Project observer", approved.data)
         signed_in = self._login("alinevisitor", "aline-visitor-password")
         self.assertIn(b"Your role: Project observer", signed_in.data)
-        self.assertEqual(self.client.get("/members").headers["Location"], "/visitor")
+        self.assertEqual(self.client.get("/members").status_code, 200)
         self.client.post("/visitor/logout", data={"csrf_token": self._csrf()})
         signed_in_by_email = self.client.post(
             "/login",

@@ -27,7 +27,7 @@
         <div><dt>Email</dt><dd>{% if member['email'] %}<a href="mailto:{{ member['email'] }}">{{ member['email'] }}</a>{% else %}<span class="member-empty">Not provided</span>{% endif %}</dd></div>
         <div><dt>Location</dt><dd>{{ member['location'] or "Not provided" }}</dd></div>
       </dl>
-      {% if member['id'] == current_member['id'] %}
+      {% if current_member and member['id'] == current_member['id'] %}
         <div class="record-actions">
           <a class="button button-small" href="{{ url_for('edit_own_profile') }}">Edit my profile</a>
         </div>

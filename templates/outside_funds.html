@@ -12,7 +12,7 @@
   <article class="stat-card"><span>Outside funds total</span><strong>{{ total|rwf }}</strong><small>Not included in member savings</small></article>
   <article class="stat-card"><span>Funds manager</span><strong class="stat-word">{{ manager['display_name'] }}</strong><small>Can record outside funds</small></article>
 </section>
-{% if not show_archived and current_member['is_approver'] %}
+{% if not show_archived and current_member and current_member['is_approver'] %}
 <section class="panel form-panel">
   <div class="section-heading"><div><p class="eyebrow">NEW RECEIPT</p><h2>Record outside money</h2></div></div>
   <form method="post" class="inline-form">
@@ -38,7 +38,7 @@
         <tr>
           <td>{{ fund['source'] }}</td><td>{{ fund['received_on'] }}</td><td>{{ fund['amount']|rwf }}</td><td>{{ fund['note'] or '—' }}</td><td>{{ fund['manager_name'] }}</td>
           <td>
-            {% if current_member['is_approver'] %}
+            {% if current_member and current_member['is_approver'] %}
               <div class="record-actions">
                 {% if not show_archived %}<a class="button button-small" href="{{ url_for('edit_outside_fund', fund_id=fund['id']) }}">Edit</a>{% endif %}
                 {% if show_archived %}

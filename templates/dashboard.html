@@ -4,10 +4,12 @@
 <section class="welcome-row">
   <div>
     <p class="eyebrow">YOUR COMPANY</p>
-    <h1>Good day, {{ current_member['display_name'] }}</h1>
+    <h1>Good day, {{ current_member['display_name'] if current_member else current_visitor['display_name'] }}</h1>
     <p class="muted">A clear record of what you save and what you work on together.</p>
   </div>
-  <a class="button button-primary" href="{{ url_for('savings_page') }}#add-savings">+ Record savings</a>
+  {% if current_member %}
+    <a class="button button-primary" href="{{ url_for('savings_page') }}#add-savings">+ Record savings</a>
+  {% endif %}
 </section>
 <section class="stat-grid" aria-label="Company money summary">
   <article class="stat-card"><span>Approved savings total</span><strong>{{ totals['approved_total']|rwf }}</strong><small>Confirmed contributions only</small></article>
